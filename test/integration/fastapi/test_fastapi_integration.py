@@ -3,7 +3,7 @@ import contextlib
 import uuid
 from collections.abc import AsyncIterator, Iterator
 from threading import Barrier, Thread
-from typing import Any
+from typing import Annotated, Any
 from uuid import uuid4
 
 import anyio.to_thread
@@ -12,6 +12,7 @@ import wireup
 import wireup.integration
 import wireup.integration.fastapi
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, WebSocket
+from fastapi.responses import StreamingResponse
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -92,6 +93,24 @@ def test_injects_service(client: TestClient):
     # That would be the case if wireup also "unwraps" and tries
     # to resolve dependencies it doesn't own.
     assert get_lucky_number._called == 1  # type: ignore[reportFunctionMemberAccess]
+
+
+def test_injects_async_generator_endpoint_raises_midstream(app: FastAPI, client: TestClient) -> None:
+    finalized = False
+
+    @app.get("/stream", response_class=StreamingResponse)
+    @wireup.inject_from_container(get_app_container(app))
+    async def stream_endpoint(foo: Annotated[str, wireup.Inject(config="foo")]) -> AsyncIterator[str]:
+        nonlocal finalized
+        try:
+            yield foo
+            raise RuntimeError("stream failed")
+        finally:
+            finalized = True
+
+    with pytest.raises(RuntimeError, match="stream failed"):
+        client.get("/stream")
+    assert finalized
 
 
 @pytest.mark.parametrize("endpoint", ["/scoped", "/scoped-sync", "/scoped/wireup_injected"])

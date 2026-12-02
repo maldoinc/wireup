@@ -446,6 +446,27 @@ async def test_inject_from_container_async_generator() -> None:
         await gen.__anext__()
 
 
+async def test_inject_from_container_async_generator_closes_target_on_early_close() -> None:
+    container = wireup.create_async_container(config={"env_name": "test"})
+    closed = False
+
+    @inject_from_container(container)
+    async def async_generator_target(
+        env_name: Annotated[str, Inject(config="env_name")],
+    ) -> AsyncIterator[str]:
+        nonlocal closed
+        try:
+            yield env_name
+            yield "after_yield"
+        finally:
+            closed = True
+
+    gen = async_generator_target()
+    assert await gen.__anext__() == "test"
+    await gen.aclose()
+    assert closed
+
+
 async def test_async_injects_sync_reuses_async_dependency_in_sync_context() -> None:
     container = wireup.create_async_container(injectables=[make_async_dependency])
 
