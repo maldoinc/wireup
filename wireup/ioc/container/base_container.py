@@ -168,3 +168,7 @@ class BaseContainer:
         """Update internal container state after registry changes"""
         self._compiler.compile()
         self._scoped_compiler.compile(copy_singletons_from=self._compiler)
+
+    def has(self, klass: Any, qualifier: Qualifier | None = None) -> bool:
+        """Determine whether the given container instance contains a registration for the given type and qualifier."""
+        return self._registry.is_type_with_qualifier_known(klass, qualifier)
