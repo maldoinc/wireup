@@ -13,6 +13,7 @@ from wireup.errors import (
     WireupError,
 )
 from wireup.ioc.container.lock_registry import LockRegistry
+from wireup.util import stringify_type
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -90,18 +91,37 @@ class BaseContainer:
     def _optional_compat_klass(self, klass: Callable[..., T] | None, qualifier: Qualifier | None) -> Any:
         """Backwards-compat fallback for ``container.get``.
 
-        A factory registered as ``Optional[T]`` is also retrievable via ``container.get(T)``.
+        A factory registered as ``Optional[T]`` is also retrievable via ``container.get(T)``,
+        but that access is deprecated: use ``container.get(T | None)`` instead.
         Returns ``T | None`` when that registration exists (so the caller can resolve against it),
         otherwise ``None``. Only applies to ``container.get``; injected dependencies resolve by
         their actual annotated type.
         """
+        if klass is None:
+            return None
+
+        if klass is None:
+            return None
+
         try:
             optional_klass = klass | None  # type: ignore[operator]
         except TypeError:
             return None
 
         obj_id = optional_klass if qualifier is None else (optional_klass, qualifier)
-        return optional_klass if obj_id in self._factories else None
+        if obj_id not in self._factories:
+            return None
+
+        type_name = klass.__name__ if isinstance(klass, type) else stringify_type(klass)
+        deprecated_msg = (
+            f"Deprecated: {stringify_type(klass)} was registered as optional "
+            f"and retrieving it via container.get({type_name}) is deprecated. "
+            f"Please use container.get({type_name} | None) or container.get(Optional[{type_name}]) instead."
+        )
+        # Stack: user code -> get/_synchronous_get -> _optional_compat_klass -> warn.
+        warnings.warn(deprecated_msg, DeprecationWarning, stacklevel=3)
+
+        return optional_klass
 
     @overload
     def _synchronous_get(self, klass: type[T], qualifier: Qualifier | None = None) -> T: ...

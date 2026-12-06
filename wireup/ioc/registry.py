@@ -50,8 +50,6 @@ class InjectableFactory:
     factory: Callable[..., Any]
     callable_type: CallableType
     is_async: bool
-    is_optional_type: bool
-    raw_type: type
     is_synthetic: bool = False
 
 
@@ -277,7 +275,7 @@ class ContainerRegistry:
     def _register_mapping_collections(self) -> None:
         for klass, qualifiers in dict(self.impls).items():
             # Only real registration keys should contribute to collection members.
-            # Synthetic aliases like raw optional-compat or Mapping[Hashable, T] keys must not participate here.
+            # Synthetic keys such as Mapping[Hashable, T] must not participate here.
             real_qualifiers = [
                 qualifier
                 for qualifier in qualifiers
@@ -369,8 +367,6 @@ class ContainerRegistry:
             factory=factory_fn,
             callable_type=callable_type,
             is_async=callable_type in ASYNC_CALLABLE_TYPES,
-            is_optional_type=type_analysis.is_optional,
-            raw_type=type_analysis.raw_type,
             is_synthetic=is_synthetic_factory,
         )
         self.impls[klass].append(qualifier)

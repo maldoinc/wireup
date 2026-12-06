@@ -1,9 +1,10 @@
-import warnings
 from dataclasses import dataclass
-from typing import Annotated, Optional
+from typing import Annotated, Optional, Union
 
+import pytest
 import wireup
 from wireup._annotations import Inject, Injected
+from wireup.errors import DuplicateServiceRegistrationError
 
 
 class MaybeThing: ...
@@ -49,45 +50,74 @@ def test_inject_from_container_handles_optionals() -> None:
     main()
 
 
-def test_getting_optional_service_via_plain_type_resolves_silently() -> None:
+def test_getting_optional_service_via_plain_type_emits_deprecation_warning() -> None:
+    @wireup.injectable
     class Foo:
         pass
 
+    @wireup.injectable
     def make_foo() -> Foo | None:
         return Foo()
 
-    container = wireup.create_sync_container(injectables=[wireup.injectable(make_foo)])
+    container = wireup.create_sync_container(injectables=[make_foo])
 
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
+    with pytest.warns(DeprecationWarning) as record:
         inst = container.get(Foo)
 
-    assert isinstance(inst, Foo)
+    assert len(record) == 1
+    assert "registered as optional" in str(record[0].message)
+
     assert inst is container.get(optional_hint(Foo))
     assert inst is container.get(Foo | None)
 
 
-async def test_getting_optional_service_via_plain_type_resolves_silently_async() -> None:
+def test_optional_factory_with_qualifier() -> None:
+    # https://github.com/maldoinc/wireup/issues/138
+    # A factory returning Optional[T] with a qualifier must keep the qualifier
+    # so it resolves via container.get(T | None, qualifier=...) without
+    # a spurious self-dependency error.
+    @wireup.injectable
+    class AuthContext:
+        pass
+
+    @wireup.injectable
+    def require_authentication() -> AuthContext:
+        return AuthContext()
+
+    @wireup.injectable(qualifier="optional")
+    def maybe_get_authentication() -> AuthContext | None:
+        return None
+
+    container = wireup.create_sync_container(
+        injectables=[require_authentication, maybe_get_authentication],
+    )
+
+    assert isinstance(container.get(AuthContext), AuthContext)
+    assert container.get(AuthContext | None, qualifier="optional") is None
+
+
+def test_registering_optional_and_plain_type_are_distinct() -> None:
+    @wireup.injectable
     class Foo:
         pass
 
-    def make_foo() -> Foo | None:
-        return Foo()
+    @wireup.injectable
+    def make_optional() -> Foo | None:
+        return None
 
-    container = wireup.create_async_container(injectables=[wireup.injectable(make_foo)])
+    # Optional[T] is keyed as T | None, which is distinct from T, so both can be
+    # registered side by side. container.get(T) resolves the plain T registration
+    # directly without touching the deprecated Optional[T] fallback.
+    container = wireup.create_sync_container(injectables=[make_optional, Foo])
 
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        inst = await container.get(Foo)
-
-    assert isinstance(inst, Foo)
-    assert inst is await container.get(Foo | None)
+    assert container.get(Foo | None) is None
+    assert isinstance(container.get(Foo), Foo)
 
 
-def test_getting_qualified_optional_service_via_plain_type_keeps_qualifier() -> None:
-    # https://github.com/maldoinc/wireup/issues/138
-    # A qualified Optional[T] factory must keep its qualifier so container.get(T, qualifier=...)
-    # resolves it instead of failing with a spurious self-dependency error.
+async def test_getting_qualified_optional_service_via_plain_type_emits_deprecation_warning() -> None:
+    # The #138 regression: a qualified Optional[T] factory must keep its qualifier when
+    # resolved via the deprecated container.get(T, qualifier=...) path.
+    @wireup.injectable
     class Foo:
         pass
 
@@ -95,32 +125,10 @@ def test_getting_qualified_optional_service_via_plain_type_keeps_qualifier() -> 
     def make_foo() -> Foo | None:
         return Foo()
 
-    container = wireup.create_sync_container(injectables=[make_foo])
+    container = wireup.create_async_container(injectables=[make_foo])
 
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        inst = container.get(Foo, qualifier="primary")
+    with pytest.warns(DeprecationWarning, match="registered as optional"):
+        inst = await container.get(Foo, qualifier="primary")
 
     assert isinstance(inst, Foo)
-    assert inst is container.get(Foo | None, qualifier="primary")
-
-
-def test_registering_optional_and_plain_type_are_distinct() -> None:
-    class Foo:
-        pass
-
-    def make_optional() -> Foo | None:
-        return None
-
-    def make_plain() -> Foo:
-        return Foo()
-
-    # The Optional[T] factory and a plain T factory are distinct registration keys:
-    # T | None and T no longer collide, so retrieving each returns its own instance
-    # and container.get(T) resolves the plain factory directly (not the optional fallback).
-    container = wireup.create_sync_container(
-        injectables=[wireup.injectable(make_optional), wireup.injectable(make_plain)]
-    )
-
-    assert container.get(Foo | None) is None
-    assert isinstance(container.get(Foo), Foo)
+    assert inst is await container.get(Foo | None, qualifier="primary")
