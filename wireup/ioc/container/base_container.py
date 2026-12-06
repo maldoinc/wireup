@@ -46,7 +46,7 @@ class BaseContainer:
         "_scoped_compiler",
     )
 
-    def __init__(  # noqa: PLR0913
+    def __init__(  # noqa: PLR0913, PLR0917
         self,
         registry: ContainerRegistry,
         override_manager: OverrideManager,
@@ -85,7 +85,43 @@ class BaseContainer:
 
     @property
     def override(self) -> OverrideManager:
-        """Override registered container injectables with new values."""
+        """Override injectables at runtime, typically for testing.
+
+        Accepts a mapping from injectable types to replacement values:
+
+        ```python
+        with container.override({Database: mock_db}):
+            ...  # All injections of Database use mock_db
+        ```
+
+        Override multiple at once:
+
+        ```python
+        with container.override({
+            UserService: mock_user_service,
+            EmailClient: mock_email_client,
+        }):
+            ...
+        ```
+
+        For qualified injectables, build the key with ``qualified()``:
+
+        ```python
+        from wireup import qualified
+
+        with container.override({qualified(Database, "cache"): mock_cache_db}):
+            ...
+        ```
+
+        Also provides ``.set()``, ``.delete()``, and ``.clear()`` methods
+        for manual control outside a context manager.
+
+        Overrides only affect *future* injection requests. Already-created singletons or scoped
+        objects are not rebuilt when their dependencies are overridden.
+        Apply overrides before the first resolution of the object you want to affect.
+
+        See: https://maldoinc.github.io/wireup/latest/testing/
+        """
         return self._override_mgr
 
     def _optional_compat_klass(self, klass: Callable[..., T] | None, qualifier: Qualifier | None) -> Any:
@@ -171,3 +207,7 @@ class BaseContainer:
         """Update internal container state after registry changes"""
         self._compiler.compile()
         self._scoped_compiler.compile(copy_singletons_from=self._compiler)
+
+    def has(self, klass: Any, qualifier: Qualifier | None = None) -> bool:
+        """Determine whether the given container instance contains a registration for the given type and qualifier."""
+        return self._registry.is_type_with_qualifier_known(klass, qualifier)

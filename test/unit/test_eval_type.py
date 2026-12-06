@@ -4,11 +4,12 @@ import importlib
 import sys
 from collections.abc import Iterator  # noqa: TC003
 from dataclasses import dataclass
-from typing import Annotated
+from typing import Annotated, get_args
 
 import pytest
 import wireup
 from wireup import Injected, inject_from_container
+from wireup.ioc.util import ensure_is_type
 
 
 @wireup.injectable
@@ -51,12 +52,22 @@ def test_eval_type_evaluates_strings() -> None:
     assert isinstance(container.get(C), C)
 
 
+def test_eval_type_resolves_cached_forward_references_in_each_namespace() -> None:
+    for dependency in (A, B, A):
+        namespace = {"Injected": Injected, "Dependency": dependency}
+        resolved = ensure_is_type("Injected['Dependency']", globalns_supplier=lambda namespace=namespace: namespace)
+        assert get_args(resolved)[0] is dependency
+
+
 @pytest.mark.skipif(sys.version_info < (3, 11), reason="eval_type_backport only needed for Python < 3.11")
 def test_eval_type_backport_not_imported_on_py311_and_newer() -> None:
     container = wireup.create_sync_container(injectables=[importlib.import_module(__name__)])
 
     container.get(A)
     container.get(B)
+    with pytest.raises(TypeError):
+        ensure_is_type("int + str", globalns_supplier=dict)
 
-    # On Python 3.11+, eval_type_backport should not be imported since the native typing._eval_type should suffice.
+    # On Python 3.11+, eval_type_backport should not be imported since native
+    # typing._eval_type either resolves the annotation or reports its error.
     assert "eval_type_backport" not in sys.modules

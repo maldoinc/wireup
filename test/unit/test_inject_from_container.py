@@ -18,6 +18,9 @@ from test.unit.services.async_reg import AsyncDependency, make_async_dependency
 from test.unit.services.no_annotations.random.random_service import RandomService
 from test.unit.services.with_annotations.services import Foo, FooImpl, OtherFooImpl, random_service_factory
 
+# CPython renders id() as uppercase hex on Windows and lowercase elsewhere.
+HEX_ADDR = r"0x[0-9a-fA-F]+"
+
 
 async def test_injects_targets(container: Container) -> None:
     class NotManagedByWireup: ...
@@ -131,7 +134,7 @@ async def test_inject_from_container_unchecked_with_async_scope_and_override() -
             pass
 
         override = OverrideDep()
-        with container.override.injectable(Dep, override):
+        with container.override({Dep: override}):
             dep, consumer = await target()
             assert dep is override
             assert consumer.dep is override
@@ -149,7 +152,7 @@ async def test_raises_on_unknown_service(container: Container, qualifier: str) -
     with pytest.raises(
         WireupError,
         match=(
-            r"Parameter 'not_managed_by_wireup' of <function .*test_raises_on_unknown_service.*\._ at 0x[0-9a-f]+> "
+            rf"Parameter 'not_managed_by_wireup' of <function .*test_raises_on_unknown_service.*\._ at {HEX_ADDR}> "
             + re.escape(f"has an unknown dependency on {NotManagedByWireup!r}{expected_qualifier_str}.")
         ),
     ):
@@ -164,7 +167,7 @@ async def test_raises_on_unknown_parameter(container: Container) -> None:
     with pytest.raises(
         WireupError,
         match=(
-            r"Parameter 'not_managed_by_wireup' of <function .*test_raises_on_unknown_parameter.*\._ at 0x[0-9a-f]+> "
+            rf"Parameter 'not_managed_by_wireup' of <function .*test_raises_on_unknown_parameter.*\._ at {HEX_ADDR}> "
             + re.escape("depends on an unknown Wireup config key 'invalid'.")
         ),
     ):
@@ -208,9 +211,12 @@ async def test_unknown_service_with_default_value() -> None:
     container = wireup.create_async_container(services=[BarWithDefaultValue])
 
     @inject_from_container(container)
-    def _(
-        _: Annotated[BarWithDefaultValue, Inject()],
-    ) -> None: ...
+    def target(service: Injected[BarWithDefaultValue]) -> BarWithDefaultValue:
+        return service
+
+    result = target()
+    assert isinstance(result, BarWithDefaultValue)
+    assert result.unknown_class is None
 
 
 async def test_injects_service_with_provided_async_scoped_container() -> None:
@@ -257,7 +263,7 @@ def test_inject_from_container_falsy_qualifier_injected() -> None:
 
     container = wireup.create_sync_container(injectables=[EmptyQualifierService])
 
-    @inject_from_container_unchecked(lambda: container.enter_scope())
+    @inject_from_container_unchecked(container.enter_scope)
     def target(
         svc: Annotated[EmptyQualifierService, Inject(qualifier="")],
     ) -> None:
@@ -359,28 +365,30 @@ def test_inject_from_container_handles_optionals() -> None:
     main()
 
 
-async def test_raises_generator_cleanup() -> None:
+async def test_target_exception_reaches_generator_cleanup_and_propagates() -> None:
     Something = NewType("Something", str)
-    exception_notified = False
+    error = ValueError("boom!")
+    cleanup_errors: list[ValueError] = []
 
     @wireup.injectable(lifetime="scoped")
     async def f1() -> AsyncIterator[Something]:
         try:
             yield Something("Something")
-        except:  # noqa: E722
-            nonlocal exception_notified
-            exception_notified = True
+        except ValueError as exc:
+            cleanup_errors.append(exc)
 
     c = wireup.create_async_container(injectables=[f1])
 
     @inject_from_container(c)
-    async def main(_: Injected[Something]):
-        raise ValueError("boom!")
+    async def main(value: Injected[Something]) -> None:
+        assert value == "Something"
+        raise error
 
-    with contextlib.suppress(Exception):
+    with pytest.raises(ValueError, match=r"^boom!$") as exc_info:
         await main()
 
-    assert exception_notified
+    assert exc_info.value is error
+    assert cleanup_errors == [error]
 
 
 def test_inject_from_container_generator(container: Container) -> None:
@@ -397,7 +405,7 @@ def test_inject_from_container_generator(container: Container) -> None:
     gen = generator_target()
     assert next(gen) == "test"
     assert next(gen) == "after_yield"
-    with contextlib.suppress(StopIteration):
+    with pytest.raises(StopIteration):
         next(gen)
 
 
@@ -438,6 +446,27 @@ async def test_inject_from_container_async_generator() -> None:
         await gen.__anext__()
 
 
+async def test_inject_from_container_async_generator_closes_target_on_early_close() -> None:
+    container = wireup.create_async_container(config={"env_name": "test"})
+    closed = False
+
+    @inject_from_container(container)
+    async def async_generator_target(
+        env_name: Annotated[str, Inject(config="env_name")],
+    ) -> AsyncIterator[str]:
+        nonlocal closed
+        try:
+            yield env_name
+            yield "after_yield"
+        finally:
+            closed = True
+
+    gen = async_generator_target()
+    assert await gen.__anext__() == "test"
+    await gen.aclose()
+    assert closed
+
+
 async def test_async_injects_sync_reuses_async_dependency_in_sync_context() -> None:
     container = wireup.create_async_container(injectables=[make_async_dependency])
 
@@ -461,7 +490,7 @@ async def test_async_injects_sync_reuses_async_dependency_in_sync_context() -> N
 
 def test_async_override_with_sync_value_in_sync_context(container: Container) -> None:
     fake_b = AsyncDependency()
-    with container.override.injectable(AsyncDependency, fake_b):
+    with container.override({AsyncDependency: fake_b}):
 
         @inject_from_container(container)
         def sync_func_override(b: Injected[AsyncDependency]) -> AsyncDependency:

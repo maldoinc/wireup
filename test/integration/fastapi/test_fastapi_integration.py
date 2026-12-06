@@ -3,7 +3,7 @@ import contextlib
 import uuid
 from collections.abc import AsyncIterator, Iterator
 from threading import Barrier, Thread
-from typing import Any
+from typing import Annotated, Any
 from uuid import uuid4
 
 import anyio.to_thread
@@ -12,6 +12,7 @@ import wireup
 import wireup.integration
 import wireup.integration.fastapi
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, WebSocket
+from fastapi.responses import StreamingResponse
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -94,6 +95,24 @@ def test_injects_service(client: TestClient):
     assert get_lucky_number._called == 1  # type: ignore[reportFunctionMemberAccess]
 
 
+def test_injects_async_generator_endpoint_raises_midstream(app: FastAPI, client: TestClient) -> None:
+    finalized = False
+
+    @app.get("/stream", response_class=StreamingResponse)
+    @wireup.inject_from_container(get_app_container(app))
+    async def stream_endpoint(foo: Annotated[str, wireup.Inject(config="foo")]) -> AsyncIterator[str]:
+        nonlocal finalized
+        try:
+            yield foo
+            raise RuntimeError("stream failed")
+        finally:
+            finalized = True
+
+    with pytest.raises(RuntimeError, match="stream failed"):
+        client.get("/stream")
+    assert finalized
+
+
 @pytest.mark.parametrize("endpoint", ["/scoped", "/scoped-sync", "/scoped/wireup_injected"])
 def test_scoped(client: TestClient, endpoint: str):
     response = client.get(endpoint)
@@ -105,7 +124,7 @@ def test_override(app: FastAPI, client: TestClient):
         def get_random(self) -> int:
             return super().get_random() ** 2
 
-    with get_app_container(app).override.injectable(RandomService, new=RealRandom()):
+    with get_app_container(app).override({RandomService: RealRandom()}):
         response = client.get("/rng")
     assert response.status_code == 200
     assert response.json() == {"number": 16}
@@ -479,6 +498,28 @@ def test_cbr(client: TestClient):
         assert response.json() == {"counter": i, "random": 4}
 
 
+def test_cbr_router_fastapi_dependency_works(*, expose_container_in_middleware: bool):
+    app = FastAPI()
+    container = wireup.create_async_container(
+        injectables=[shared_services, wireup.integration.fastapi],
+    )
+    wireup.integration.fastapi.setup(
+        container,
+        app,
+        class_based_handlers=[cbr.CbrWithRouterDependency],
+        middleware_mode=expose_container_in_middleware,
+    )
+
+    cbr._router_dep_called = False
+
+    with TestClient(app) as client:
+        response = client.get("/cbr-dep/")
+        assert response.status_code == 200
+        assert response.json() == {"ok": True}
+
+    assert cbr._router_dep_called
+
+
 async def test_closes_container_on_lifespan_close() -> None:
     cleanup_done = False
 
@@ -555,7 +596,7 @@ async def test_overrides_in_class_based_handlers() -> None:
 
     new_instance = FakeRandomService()
 
-    with get_app_container(app).override.injectable(RandomService, new=new_instance), TestClient(app) as client:
+    with get_app_container(app).override({RandomService: new_instance}), TestClient(app) as client:
         res = client.get("/cbr")
         assert res.json() == {"counter": 1, "random": 100}
 
@@ -571,11 +612,19 @@ def test_class_based_handlers_work_across_lifespan_restarts() -> None:
     with TestClient(app) as client:
         second = client.get("/cbr").json()
 
-    cbr_routes = [route for route in app.routes if isinstance(route, APIRoute) and route.path == "/cbr/"]
+    def _count_cbr_routes(routes):
+        count = 0
+        for route in routes:
+            path = getattr(route, "path", None)
+            if path == "/cbr/" and hasattr(route, "dependant") and route.dependant and route.dependant.call:
+                count += 1
+            if hasattr(route, "effective_candidates"):
+                count += _count_cbr_routes(route.effective_candidates())
+        return count
 
     assert first == {"counter": 1, "random": 4}
     assert second == {"counter": 2, "random": 4}
-    assert len(cbr_routes) == 1
+    assert _count_cbr_routes(app.routes) == 1
 
 
 def test_injects_background_tasks() -> None:

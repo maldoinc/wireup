@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import functools
+from contextlib import aclosing
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
@@ -40,6 +41,7 @@ def compile_injection_wrapper(
         "_wireup_container": container,
         "_wireup_scoped_container_supplier": scoped_container_supplier,
         "_wireup_async_container_force_sync_scope": async_container_force_sync_scope,
+        "_wireup_aclosing": aclosing,
     }
 
     gen = Codegen()
@@ -63,7 +65,7 @@ def compile_injection_wrapper(
     return functools.wraps(target)(wrapper)
 
 
-def generate_injection_body(  # noqa: PLR0913
+def generate_injection_body(  # noqa: PLR0913, PLR0917
     gen: Codegen,
     names_to_inject: dict[str, AnnotatedParameter],
     container: BaseContainer | None,
@@ -181,9 +183,11 @@ def _generate_injection(  # noqa: C901, PLR0912
                 gen += f"kwargs['{name}'] = scope._synchronous_get({args_str})"
 
     if target_type == CallableType.ASYNC_GENERATOR:
-        gen += "async for item in _wireup_target(*args, **kwargs):"
+        gen += "async with _wireup_aclosing(_wireup_target(*args, **kwargs)) as _wireup_generator:"
         with gen.indent():
-            gen += "yield item"
+            gen += "async for item in _wireup_generator:"
+            with gen.indent():
+                gen += "yield item"
     elif target_type in GENERATOR_CALLABLE_TYPES:
         gen += "yield from _wireup_target(*args, **kwargs)"
     else:
