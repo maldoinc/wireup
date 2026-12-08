@@ -73,8 +73,9 @@ def test_getting_optional_service_via_plain_type_emits_deprecation_warning() -> 
 
 def test_optional_factory_with_qualifier() -> None:
     # https://github.com/maldoinc/wireup/issues/138
-    # A factory returning Optional[T] with a qualifier must preserve the qualifier
-    # on the backwards-compatibility alias factory created for the raw type T.
+    # A factory returning Optional[T] with a qualifier must keep the qualifier
+    # so it resolves via container.get(T | None, qualifier=...) without
+    # a spurious self-dependency error.
     @wireup.injectable
     class AuthContext:
         pass
@@ -95,7 +96,7 @@ def test_optional_factory_with_qualifier() -> None:
     assert container.get(AuthContext | None, qualifier="optional") is None
 
 
-def test_registering_optional_and_plain_type_raises_duplicate() -> None:
+def test_registering_optional_and_plain_type_are_distinct() -> None:
     @wireup.injectable
     class Foo:
         pass
@@ -104,7 +105,30 @@ def test_registering_optional_and_plain_type_raises_duplicate() -> None:
     def make_optional() -> Foo | None:
         return None
 
-    # Registering both an Optional[T] factory and a T factory together raises since
-    # wireup will add a backwards-compatible factory for T when registering it as optional.
-    with pytest.raises(DuplicateServiceRegistrationError):
-        wireup.create_sync_container(injectables=[make_optional, Foo])
+    # Optional[T] is keyed as T | None, which is distinct from T, so both can be
+    # registered side by side. container.get(T) resolves the plain T registration
+    # directly without touching the deprecated Optional[T] fallback.
+    container = wireup.create_sync_container(injectables=[make_optional, Foo])
+
+    assert container.get(Foo | None) is None
+    assert isinstance(container.get(Foo), Foo)
+
+
+async def test_getting_qualified_optional_service_via_plain_type_emits_deprecation_warning() -> None:
+    # The #138 regression: a qualified Optional[T] factory must keep its qualifier when
+    # resolved via the deprecated container.get(T, qualifier=...) path.
+    @wireup.injectable
+    class Foo:
+        pass
+
+    @wireup.injectable(qualifier="primary")
+    def make_foo() -> Foo | None:
+        return Foo()
+
+    container = wireup.create_async_container(injectables=[make_foo])
+
+    with pytest.warns(DeprecationWarning, match="registered as optional"):
+        inst = await container.get(Foo, qualifier="primary")
+
+    assert isinstance(inst, Foo)
+    assert inst is await container.get(Foo | None, qualifier="primary")
