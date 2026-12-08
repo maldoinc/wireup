@@ -548,6 +548,35 @@ async def test_closes_container_on_lifespan_close() -> None:
     assert cleanup_done
 
 
+async def test_does_not_close_container_on_lifespan_close_when_disabled() -> None:
+    cleanup_done = False
+
+    class Thing: ...
+
+    @injectable
+    def make_thing() -> Iterator[Thing]:
+        yield Thing()
+        nonlocal cleanup_done
+        cleanup_done = True
+
+    app = FastAPI()
+    container = wireup.create_async_container(injectables=[make_thing])
+
+    @app.get("/")
+    async def _(thing: Injected[Thing]) -> dict[str, Any]:
+        assert isinstance(thing, Thing)
+        return {}
+
+    wireup.integration.fastapi.setup(container, app, close_on_shutdown=False)
+
+    with TestClient(app) as client:
+        client.get("/")
+
+    assert not cleanup_done
+    await container.close()
+    assert cleanup_done
+
+
 async def test_executes_fastapi_lifespan() -> None:
     cleanup_done = False
 
