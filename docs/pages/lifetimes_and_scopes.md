@@ -186,6 +186,32 @@ things like database transactions or file handles.
 
 See [Resources & Cleanup](resources.md) for details on creating cleanable resources using generator factories.
 
+### Manually managing a scope
+
+If you enter a scope without a context manager, close it explicitly when finished. If an error occurs, pass it to
+`close()` so yielding factories can observe it during cleanup:
+
+```python
+scope = container.enter_scope()
+try:
+    service = scope.get(RequestService)  # or await scope.get(T) for async scopes
+    service.process()
+except Exception as e:
+    scope.close(e)  # await scope.close(e) for async scopes
+    raise
+else:
+    scope.close()
+```
+
+This behaves the same as exiting a `with` block with an error: the exception is thrown into the scope's generator
+factories, letting them perform conditional cleanup such as rolling back uncommitted changes. `close()` itself does
+not re-raise the passed exception unless cleanup itself raises, in which case a
+`ContainerCloseError` chained to the original exception is raised.
+
+If no error handling is needed, `scope.close()` with no arguments runs unconditional teardown.
+
+Closing a scope only releases the scoped and transient dependencies created in that scope. Singletons live until the root container is closed.
+
 ## Lifetime Dependency Rules
 
 Dependencies have restrictions on what they can depend on to prevent **Scope Leakage**:

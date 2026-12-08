@@ -57,6 +57,9 @@ class BareAsyncContainer(BaseContainer):
 class ScopedAsyncContainer(BareAsyncContainer):
     __slots__ = ()
 
+    async def close(self, exc_val: BaseException | None = None) -> None:
+        await self.__aexit__(exc_val=exc_val)
+
     async def __aenter__(self) -> Self:
         return self
 

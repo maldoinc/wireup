@@ -26,6 +26,9 @@ class BareSyncContainer(BaseContainer):
 class ScopedSyncContainer(BareSyncContainer):
     __slots__ = ()
 
+    def close(self, exc_val: BaseException | None = None) -> None:
+        self.__exit__(exc_val=exc_val)
+
     def __enter__(self) -> Self:
         return self
 
