@@ -53,12 +53,17 @@ class OverrideManager:
                 target, qualifier = key, None
 
             parsed_overrides.append((target, qualifier, new))  # pyright: ignore[reportUnknownArgumentType]
+
+        # Track only the overrides that were applied, so that if `set` fails partway through
+        # only those are undone and overrides from an enclosing context are left untouched.
+        applied_overrides: list[tuple[type[Any], Qualifier | None]] = []
         try:
             for target, qualifier, new in parsed_overrides:
                 self.set(target, new, qualifier)
+                applied_overrides.append((target, qualifier))
             yield
         finally:
-            for target, qualifier, _ in parsed_overrides:
+            for target, qualifier in applied_overrides:
                 self.delete(target, qualifier)
 
     def _compiler_override_obj_id(
