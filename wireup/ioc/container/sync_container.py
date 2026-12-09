@@ -27,7 +27,12 @@ class ScopedSyncContainer(BareSyncContainer):
     __slots__ = ()
 
     def close(self, exc_val: BaseException | None = None) -> None:
-        self.__exit__(exc_val=exc_val)
+        """Close the scope and clean up its scoped and transient dependencies.
+
+        :param exc_val: Optional exception being handled. It is thrown into the scope's
+            generator factories so they can perform conditional cleanup. It is not re-raised.
+        """
+        self.__exit__(exc_val=exc_val)  # type: ignore[call-arg]
 
     def __enter__(self) -> Self:
         return self

@@ -58,6 +58,11 @@ class ScopedAsyncContainer(BareAsyncContainer):
     __slots__ = ()
 
     async def close(self, exc_val: BaseException | None = None) -> None:
+        """Close the scope and clean up its scoped and transient dependencies.
+
+        :param exc_val: Optional exception being handled. It is thrown into the scope's
+            generator factories so they can perform conditional cleanup. It is not re-raised.
+        """
         await self.__aexit__(exc_val=exc_val)
 
     async def __aenter__(self) -> Self:
