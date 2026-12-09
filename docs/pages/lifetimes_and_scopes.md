@@ -194,7 +194,7 @@ If you enter a scope without a context manager, close it explicitly when finishe
 ```python
 scope = container.enter_scope()
 try:
-    service = scope.get(RequestService)  # or await scope.get(T) for async scopes
+    service = scope.get(RequestService)  # await scope.get(...) for async scopes
     service.process()
 except Exception as e:
     scope.close(e)  # await scope.close(e) for async scopes
