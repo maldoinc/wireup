@@ -4,7 +4,7 @@ from fastapi import FastAPI, HTTPException
 
 from wireup_benchmarks import services
 
-app = FastAPI(router="")
+app = FastAPI()
 project = os.environ["PROJECT"]
 
 
