@@ -75,8 +75,8 @@ Check whether a type is known to the container, optionally with a qualifier. A t
 registered with a qualifier is only found when `has` is called with that same qualifier, and vice versa.
 
 ```python
-container.has(Database)  # True if Database is registered without a qualifier
-container.has(Database, qualifier="replica")  # True if registered with that qualifier
+container.has(Db)  # True if Db is registered without a qualifier
+container.has(Db, qualifier="replica")  # True if registered with that qualifier
 ```
 
 Types registered with `as_type` are looked up by the target type:

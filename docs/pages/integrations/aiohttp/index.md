@@ -114,9 +114,7 @@ request_container: ScopedAsyncContainer = get_request_container()
 behavior:
 
 ```python
-wireup.integration.aiohttp.setup(
-    container, app, middleware_mode=True
-)  # default
+wireup.integration.aiohttp.setup(container, app, middleware_mode=True)  # default
 ```
 
 This mode adds AIOHTTP middleware so the request-scoped container is available everywhere in request lifecycle code (for
