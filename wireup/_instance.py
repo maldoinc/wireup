@@ -51,7 +51,7 @@ def provided_in_scope(
     """
     Register an injectable type that will be provided upon entering a container scope.
 
-    :param as_type: The type to expose to the container. Must be provided.
+    :param klass: The type to expose to the container. Must be provided.
     :param qualifier: An optional qualifier for the registration.
     """
 
