@@ -30,7 +30,6 @@ nav = [
             { "Reusable Bundles" = "reusable_bundles.md" },
             { "Conditional Registration" = "conditional_registration.md" },
             { "Generic Dependencies" = "generic_dependencies.md" },
-            { "Introspection API" = "introspection.md" },
         ] },
         { "Guides" = [
             { "Packaging Injectables" = "packaging_injectables.md" },

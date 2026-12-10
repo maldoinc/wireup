@@ -69,6 +69,28 @@ Retrieve an instance of a registered injectable.
     Prefer constructor-based dependency injection over calling `get` directly. Use `get` in advanced
     scenarios like dynamic service lookup or when working with framework integration code.
 
+### `has`
+
+Check whether a type is known to the container, optionally with a qualifier. A type
+registered with a qualifier is only found when `has` is called with that same qualifier, and vice versa.
+
+```python
+container.has(Database)  # True if Database is registered without a qualifier
+container.has(Database, qualifier="replica")  # True if registered with that qualifier
+```
+
+Types registered with `as_type` are looked up by the target type:
+
+```python
+@injectable(as_type=Cache, qualifier="redis")
+class RedisCache: ...
+
+
+container.has(Cache, qualifier="redis")  # True
+container.has(Cache)  # False: only registered with the "redis" qualifier
+container.has(RedisCache, qualifier="redis")  # False: registered only as Cache
+```
+
 ### `close`
 
 Clean up the container and release resources. This triggers the cleanup phase of any generator-based factories.
