@@ -19,13 +19,11 @@ def setup(container: SyncContainer, app: Flask) -> None:
     """
 
     def _before_request() -> None:
-        ctx = container.enter_scope()
-        g.wireup_container_ctx = ctx
-        g.wireup_container = ctx.__enter__()
+        g.wireup_container = container.enter_scope()
 
     def _teardown_request(exc: BaseException | None = None) -> None:
-        if ctx := getattr(g, "wireup_container_ctx", None):
-            ctx.__exit__(type(exc) if exc else None, exc, exc.__traceback__ if exc else None)
+        if scope := getattr(g, "wireup_container", None):
+            scope.close(exc)
 
     app.before_request(_before_request)
     app.teardown_request(_teardown_request)
