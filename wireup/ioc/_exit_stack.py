@@ -93,7 +93,7 @@ def maybe_raise_exc(
 ) -> None:
     if not exc_val:
         if container_close_errors:
-            raise ContainerCloseError(_CONTAINER_CLOSE_ERR, container_close_errors) from exc_val
+            raise ContainerCloseError(_CONTAINER_CLOSE_ERR, container_close_errors)
         return
 
     if exc_tb is not None:
