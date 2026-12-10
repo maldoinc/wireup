@@ -10,6 +10,7 @@ from starlette.requests import Request
 from starlette.types import ASGIApp, Receive, Scope, Send
 from starlette.websockets import WebSocket
 
+import wireup
 from wireup._annotations import InjectableDeclaration, injectable
 from wireup._decorators import inject_from_container, inject_from_container_unchecked
 from wireup.errors import WireupError
@@ -18,19 +19,15 @@ from wireup.ioc.types import AnyCallable
 
 request_container: ContextVar[ScopedAsyncContainer] = ContextVar("wireup_scoped_container")
 
+request_factory = wireup.provided_in_scope(
+    Request,
+    error_message="Request in Wireup is only available during a request.",
+)
 
-@injectable(lifetime="scoped")
-def request_factory() -> Request:
-    """Provide the current request as a dependency."""
-    msg = "Request in Wireup is only available during a request."
-    raise WireupError(msg)
-
-
-@injectable(lifetime="scoped")
-def websocket_factory() -> WebSocket:
-    """Provide the current WebSocket as a dependency."""
-    msg = "WebSocket in Wireup is only available in a websocket connection."
-    raise WireupError(msg)
+websocket_factory = wireup.provided_in_scope(
+    WebSocket,
+    error_message="WebSocket in Wireup is only available during a request.",
+)
 
 
 class WireupAsgiMiddleware:

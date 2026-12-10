@@ -4,6 +4,8 @@ import inspect
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from wireup._annotations import injectable
+from wireup.errors import WireupError
+from wireup.util import stringify_type
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -38,3 +40,29 @@ def instance(
     )
 
     return _instance_provider
+
+
+def provided_in_scope(
+    klass: type[T],
+    *,
+    qualifier: Qualifier | None = None,
+    error_message: str | None = None,
+) -> Callable[[], T]:
+    """
+    Register an injectable type that will be provided upon entering a container scope.
+
+    :param klass: The type to expose to the container. Must be provided.
+    :param qualifier: An optional qualifier for the registration.
+    """
+
+    @injectable(qualifier=qualifier, lifetime="scoped")
+    def _injectable_provider() -> T:
+        raise WireupError(error_message or f"{stringify_type(klass)} was not provided when entering the current scope.")
+
+    _injectable_provider.__annotations__["return"] = klass
+    _injectable_provider.__signature__ = inspect.Signature(  # type: ignore[attr-defined]
+        parameters=[],
+        return_annotation=klass,
+    )
+
+    return _injectable_provider
