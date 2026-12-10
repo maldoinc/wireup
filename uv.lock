@@ -1439,7 +1439,7 @@ wheels = [
 
 [[package]]
 name = "wireup"
-version = "2.13.1"
+version = "2.14.0"
 source = { editable = "." }
 dependencies = [
     { name = "typing-extensions" },
