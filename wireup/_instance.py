@@ -53,6 +53,8 @@ def provided_in_scope(
 
     :param klass: The type to expose to the container. Must be provided.
     :param qualifier: An optional qualifier for the registration.
+    If using a qualifier, use `wireup.qualified(T, qualifier=...)` for the provided value when entering a scope.
+    :param error_message: An optional error message to raise when the value is not provided at scope entry.
     """
 
     @injectable(qualifier=qualifier, lifetime="scoped")

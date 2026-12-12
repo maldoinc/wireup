@@ -26,7 +26,7 @@ request_factory = wireup.provided_in_scope(
 
 websocket_factory = wireup.provided_in_scope(
     WebSocket,
-    error_message="WebSocket in Wireup is only available during a request.",
+    error_message="WebSocket in Wireup only available in a websocket connection.",
 )
 
 
