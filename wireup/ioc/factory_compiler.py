@@ -92,45 +92,48 @@ class FactoryCompiler:
     def compile(self, copy_singletons_from: FactoryCompiler | None = None) -> None:
         for impl, qualifiers in self._registry.impls.items():
             for qualifier in qualifiers:
-                obj_id = get_container_object_id(impl, qualifier)
-
-                if obj_id in self.factories:
-                    continue
-
-                if (
-                    copy_singletons_from
-                    and (compiled := copy_singletons_from.factories.get(obj_id))
-                    and self._registry.lifetime[get_container_object_id(impl, qualifier)] == "singleton"
-                ):
-                    self.factories[obj_id] = compiled
-                    continue
-
-                self.factories[obj_id] = self._compile_and_create_function(
-                    self._registry.factories[get_container_object_id(impl, qualifier)],
-                    impl,
-                    qualifier,
+                self._compile_and_store_factory(
+                    registered_type=impl,
+                    impl=impl,
+                    qualifier=qualifier,
+                    copy_singletons_from=copy_singletons_from,
                 )
 
         for interface, impls in self._registry.interfaces.items():
             for qualifier, impl in impls.items():
-                obj_id = get_container_object_id(interface, qualifier)
-
-                if obj_id in self.factories:
-                    continue
-
-                if (
-                    copy_singletons_from
-                    and (compiled := copy_singletons_from.factories.get(obj_id))
-                    and self._registry.lifetime[get_container_object_id(impl, qualifier)] == "singleton"
-                ):
-                    self.factories[obj_id] = compiled
-                    continue
-
-                self.factories[obj_id] = self._compile_and_create_function(
-                    self._registry.factories[get_container_object_id(impl, qualifier)],
-                    interface,
-                    qualifier,
+                self._compile_and_store_factory(
+                    registered_type=interface,
+                    impl=impl,
+                    qualifier=qualifier,
+                    copy_singletons_from=copy_singletons_from,
                 )
+
+    def _compile_and_store_factory(
+        self,
+        *,
+        registered_type: type,
+        impl: type,
+        qualifier: Qualifier | None,
+        copy_singletons_from: FactoryCompiler | None,
+    ) -> None:
+        obj_id = get_container_object_id(registered_type, qualifier)
+        if obj_id in self.factories:
+            return
+
+        impl_obj_id = get_container_object_id(impl, qualifier)
+        if (
+            copy_singletons_from
+            and (compiled := copy_singletons_from.factories.get(obj_id))
+            and self._registry.lifetime[impl_obj_id] == "singleton"
+        ):
+            self.factories[obj_id] = compiled
+            return
+
+        self.factories[obj_id] = self._compile_and_create_function(
+            self._registry.factories[impl_obj_id],
+            registered_type,
+            qualifier,
+        )
 
     def _get_factory_code(  # noqa: C901, PLR0915
         self,
