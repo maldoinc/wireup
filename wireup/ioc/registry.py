@@ -53,6 +53,38 @@ class InjectableFactory:
     is_synthetic: bool = False
 
 
+def _with_collection_signature(
+    _factory: Callable[..., Any],
+    klass: Any,
+    qualifiers: list[Qualifier | None],
+) -> Callable[..., Any]:
+    _factory.__signature__ = inspect.Signature(  # type: ignore[attr-defined]
+        parameters=[
+            inspect.Parameter(
+                f"_wireup_item{idx}",
+                kind=inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                annotation=klass if qualifier is None else Annotated[klass, InjectableQualifier(qualifier)],
+            )
+            for idx, qualifier in enumerate(qualifiers)
+        ]
+    )
+    return _factory
+
+
+def _create_sequence_collection_factory(klass: Any, qualifiers: list[Qualifier | None]) -> Callable[..., Any]:
+    def _factory(**kwargs: Any) -> Any:
+        return tuple(kwargs.values())
+
+    return _with_collection_signature(_factory, klass, qualifiers)
+
+
+def _create_mapping_collection_factory(klass: Any, qualifiers: list[Qualifier | None]) -> Callable[..., Any]:
+    def _factory(**kwargs: Any) -> Any:
+        return dict(zip(qualifiers, kwargs.values(), strict=True))
+
+    return _with_collection_signature(_factory, klass, qualifiers)
+
+
 def _function_get_unwrapped_return_type(fn: Callable[..., T]) -> type[T] | None:
     if isinstance(fn, type):
         return fn
@@ -129,8 +161,14 @@ class ContainerRegistry:
                 auto_discover_interfaces=impl.as_type is None,
             )
 
-        self._register_sequence_collections()
-        self._register_mapping_collections()
+        self._register_collection(
+            make_key=lambda klass: Sequence[klass],  # type:ignore[valid-type]
+            factory=_create_sequence_collection_factory,
+        )
+        self._register_collection(
+            make_key=lambda klass: Mapping[Hashable, klass],  # type:ignore[valid-type]
+            factory=_create_mapping_collection_factory,
+        )
         validate_registry(self)
         self._update_factories_async_flag()
         if self.on_change:
@@ -176,76 +214,19 @@ class ContainerRegistry:
 
         return "singleton"
 
-    def _create_sequence_collection_factory(self, klass: Any, qualifiers: list[Qualifier | None]) -> Callable[..., Any]:
-        def _factory(**kwargs: Any) -> Any:
-            return tuple(kwargs.values())
-
-        signature_parameters = []
-        for idx, qualifier in enumerate(qualifiers):
-            annotation = klass if qualifier is None else Annotated[klass, InjectableQualifier(qualifier)]
-            signature_parameters.append(
-                inspect.Parameter(
-                    f"_wireup_item{idx}",
-                    kind=inspect.Parameter.POSITIONAL_OR_KEYWORD,
-                    annotation=annotation,
-                )
-            )
-
-        _factory.__signature__ = inspect.Signature(parameters=signature_parameters)  # type: ignore[attr-defined]
-        return _factory
-
-    def _create_mapping_collection_factory(self, klass: Any, qualifiers: list[Qualifier | None]) -> Callable[..., Any]:
-        def _factory(**kwargs: Any) -> Any:
-            return dict(zip(qualifiers, kwargs.values(), strict=False))
-
-        signature_parameters = []
-        for idx, qualifier in enumerate(qualifiers):
-            annotation = klass if qualifier is None else Annotated[klass, InjectableQualifier(qualifier)]
-            signature_parameters.append(
-                inspect.Parameter(
-                    f"_wireup_item{idx}",
-                    kind=inspect.Parameter.POSITIONAL_OR_KEYWORD,
-                    annotation=annotation,
-                )
-            )
-
-        _factory.__signature__ = inspect.Signature(parameters=signature_parameters)  # type: ignore[attr-defined]
-        return _factory
-
-    def _has_user_defined_sequence_key(self, collection_key: Any) -> bool:
+    def _has_user_defined_collection_key(self, collection_key: Any) -> bool:
         existing_factory = self.factories.get(get_container_object_id(collection_key, None))
-        if existing_factory and not existing_factory.is_synthetic:
-            warnings.warn(
-                f"Wireup did not register collection injection for {collection_key!r} "
-                "because the container already has an explicit registration for that key. "
-                "Sequence[T] is reserved for Wireup collection injection. "
-                "Migrate it to a NewType or another distinct collection type.",
-                FutureWarning,
-                stacklevel=4,
-            )
-            return True
+        return existing_factory is not None and not existing_factory.is_synthetic
 
-        return False
-
-    def _has_user_defined_mapping_key(self, collection_key: Any) -> bool:
-        existing_factory = self.factories.get(get_container_object_id(collection_key, None))
-        if existing_factory and not existing_factory.is_synthetic:
-            warnings.warn(
-                f"Wireup did not register collection injection for {collection_key!r} "
-                "because the container already has an explicit registration for that key. "
-                "Mapping[Hashable, T] is reserved for Wireup collection injection. "
-                "Migrate it to a NewType or another distinct collection type.",
-                FutureWarning,
-                stacklevel=4,
-            )
-            return True
-
-        return False
-
-    def _register_sequence_collections(self) -> None:
+    def _register_collection(
+        self,
+        *,
+        make_key: Callable[[Any], Any],
+        factory: Callable[[Any, list[Qualifier | None]], Callable[..., Any]],
+    ) -> None:
         for klass, qualifiers in dict(self.impls).items():
             # Only real registration keys should contribute to collection members.
-            # Synthetic keys such as Sequence[T] must not participate here.
+            # Synthetic collection keys must not participate here.
             real_qualifiers = [
                 qualifier
                 for qualifier in qualifiers
@@ -255,9 +236,17 @@ class ContainerRegistry:
             if not real_qualifiers:
                 continue
 
-            collection_key = Sequence[klass]  # type:ignore[valid-type]
+            collection_key = make_key(klass)
 
-            if self._has_user_defined_sequence_key(collection_key):
+            if self._has_user_defined_collection_key(collection_key):
+                warnings.warn(
+                    f"Wireup did not register collection injection for {collection_key!r} "
+                    "because the container already has an explicit registration for that key. "
+                    f"{collection_key!r} is reserved for Wireup collection injection. "
+                    "Migrate it to a NewType or another distinct collection type.",
+                    FutureWarning,
+                    stacklevel=3,
+                )
                 continue
 
             existing_factory = self.factories.get(get_container_object_id(collection_key, None))
@@ -266,37 +255,7 @@ class ContainerRegistry:
 
             self._register(
                 klass=collection_key,
-                factory_fn=self._create_sequence_collection_factory(klass, real_qualifiers),
-                lifetime=self._get_collection_lifetime([self.get_lifetime(klass, qual) for qual in real_qualifiers]),
-                auto_discover_interfaces=False,
-                is_synthetic_factory=True,
-            )
-
-    def _register_mapping_collections(self) -> None:
-        for klass, qualifiers in dict(self.impls).items():
-            # Only real registration keys should contribute to collection members.
-            # Synthetic keys such as Mapping[Hashable, T] must not participate here.
-            real_qualifiers = [
-                qualifier
-                for qualifier in qualifiers
-                if not self.factories[get_container_object_id(klass, qualifier)].is_synthetic
-            ]
-
-            if not real_qualifiers:
-                continue
-
-            collection_key = Mapping[Hashable, klass]  # type:ignore[valid-type]
-
-            if self._has_user_defined_mapping_key(collection_key):
-                continue
-
-            existing_factory = self.factories.get(get_container_object_id(collection_key, None))
-            if existing_factory and existing_factory.is_synthetic:
-                continue
-
-            self._register(
-                klass=collection_key,
-                factory_fn=self._create_mapping_collection_factory(klass, real_qualifiers),
+                factory_fn=factory(klass, real_qualifiers),
                 lifetime=self._get_collection_lifetime([self.get_lifetime(klass, qual) for qual in real_qualifiers]),
                 auto_discover_interfaces=False,
                 is_synthetic_factory=True,
