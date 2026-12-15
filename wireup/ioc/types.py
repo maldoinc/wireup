@@ -26,7 +26,7 @@ class InjectableType:
         raise WireupError(msg)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class TemplatedString:
     """Wrapper for strings which contain values that must be interpolated by the configuration store.
 
@@ -34,19 +34,16 @@ class TemplatedString:
     Strings in Inject(expr="") calls are automatically wrapped.
     """
 
-    __slots__ = ("value",)
-
     value: str
 
 
 ConfigurationReference = str | TemplatedString
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class ConfigInjectionRequest(InjectableType):
     """Flag to indicates to the registry that this argument is a configuration value."""
 
-    __slots__ = ("config_key",)
     config_key: ConfigurationReference
 
 
@@ -58,15 +55,13 @@ def get_container_object_id(klass: type[Any], qualifier: Qualifier | None) -> Co
     return klass if qualifier is None else (klass, qualifier)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class InjectableQualifier(InjectableType):
     """Hint the container registry which dependency to load when there are multiple ones registered with the same type.
 
     Use in case of interfaces where there are multiple dependencies that inherit it, but the type of the parameter
     is that of the base class acting as an interface.
     """
-
-    __slots__ = ("qualifier",)
 
     qualifier: Qualifier | None
 
