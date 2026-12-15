@@ -314,14 +314,14 @@ def test_validates_container_walks_shared_dependencies_once(monkeypatch: pytest.
     descended: list[type] = []
     walk = registry_validation.assert_valid_resolution_path
 
-    def recording_walk(**kwargs) -> None:
+    def recording_walk(registry, **kwargs) -> None:
         dependency = kwargs["dependency"]
         reached.append(dependency.klass)
         object_id = get_container_object_id(dependency.klass, dependency.qualifier_value)
         # Dependencies known to be cycle-free return immediately, only record the rest.
         if object_id not in kwargs["known_cycle_free_objects"]:
             descended.append(dependency.klass)
-        walk(**kwargs)
+        walk(registry, **kwargs)
 
     monkeypatch.setattr(registry_validation, "assert_valid_resolution_path", recording_walk)
     wireup.create_sync_container(injectables=[Leaf, Shared, Foo, Bar, Baz])

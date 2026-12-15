@@ -12,8 +12,8 @@ from wireup.ioc.types import AnnotatedParameter, ConfigInjectionRequest, get_con
 from wireup.util import format_name, stringify_type
 
 if TYPE_CHECKING:
-    from wireup.ioc.registry import ContainerRegistry, InjectableFactory
-    from wireup.ioc.types import ContainerObjectIdentifier, Qualifier
+    from wireup.ioc.registry import ContainerRegistry
+    from wireup.ioc.types import ContainerObjectIdentifier
 
 
 def validate_registry(registry: ContainerRegistry) -> None:
@@ -32,13 +32,7 @@ def validate_registry(registry: ContainerRegistry) -> None:
 
         for name, dependency in registry.dependencies[injectable_factory.factory].items():
             try:
-                assert_dependency_exists(
-                    parameters=registry.parameters,
-                    is_type_with_qualifier_known=registry.is_type_with_qualifier_known,
-                    parameter=dependency,
-                    target=impl,
-                    name=name,
-                )
+                assert_dependency_exists(registry, parameter=dependency, target=impl, name=name)
             except WireupError:
                 if dependency.has_default_value:
                     unknown_dependencies_with_default.append(name)
@@ -54,12 +48,7 @@ def validate_registry(registry: ContainerRegistry) -> None:
                 injectable_factory.factory,
             )
             assert_valid_resolution_path(
-                interfaces=registry.interfaces,
-                factories=registry.factories,
-                dependencies=registry.dependencies,
-                dependency=dependency,
-                path=[],
-                known_cycle_free_objects=known_cycle_free_objects,
+                registry, dependency=dependency, path=[], known_cycle_free_objects=known_cycle_free_objects
             )
 
         for name in unknown_dependencies_with_default:
@@ -88,17 +77,12 @@ def assert_lifetime_valid(
 
 
 def assert_dependency_exists(
-    *,
-    parameters: Any,
-    is_type_with_qualifier_known: Any,
-    parameter: AnnotatedParameter,
-    target: Any,
-    name: str,
+    registry: ContainerRegistry, *, parameter: AnnotatedParameter, target: Any, name: str
 ) -> None:
     """Assert that a dependency exists in the container for the given annotated parameter."""
     if isinstance(parameter.annotation, ConfigInjectionRequest):
         try:
-            parameters.get(parameter.annotation.config_key)
+            registry.parameters.get(parameter.annotation.config_key)
         except UnknownParameterError as e:
             msg = (
                 f"Parameter '{name}' of {stringify_type(target)} "
@@ -111,7 +95,7 @@ def assert_dependency_exists(
                 + "."
             )
             raise WireupError(msg) from e
-    elif not is_type_with_qualifier_known(parameter.klass, qualifier=parameter.qualifier_value):
+    elif not registry.is_type_with_qualifier_known(parameter.klass, qualifier=parameter.qualifier_value):
         if suggested_replacement_type := try_get_wireup_collection_replacement(parameter.klass):
             msg = (
                 f"Parameter '{name}' of {stringify_type(target)} uses {parameter.klass!r}, "
@@ -124,17 +108,15 @@ def assert_dependency_exists(
         raise WireupError(msg)
 
 
-def assert_valid_resolution_path(  # noqa: PLR0913
+def assert_valid_resolution_path(
+    registry: ContainerRegistry,
     *,
-    interfaces: dict[type, dict[Qualifier | None, type]],
-    factories: dict[Any, InjectableFactory],
-    dependencies: dict[Any, dict[str, AnnotatedParameter]],
     dependency: AnnotatedParameter,
     path: list[tuple[AnnotatedParameter, Any]],
     known_cycle_free_objects: set[ContainerObjectIdentifier],
 ) -> None:
     """Assert that the resolution path for a dependency does not create a cycle."""
-    if dependency.klass in interfaces or dependency.is_parameter:
+    if dependency.klass in registry.interfaces or dependency.is_parameter:
         return
     object_id = get_container_object_id(dependency.klass, dependency.qualifier_value)
 
@@ -143,7 +125,7 @@ def assert_valid_resolution_path(  # noqa: PLR0913
     if object_id in known_cycle_free_objects:
         return
 
-    dependency_injectable_factory = factories.get(object_id)
+    dependency_injectable_factory = registry.factories.get(object_id)
 
     # The walk can reach an injectable before validate_registry has dropped its unknown dependencies with a default,
     # or reported its unknown required ones. Both are handled when that injectable is validated, so skip them here.
@@ -167,14 +149,9 @@ def assert_valid_resolution_path(  # noqa: PLR0913
         msg = f"Circular dependency detected for {cycle_path} ! Cycle here"
         raise WireupError(msg)
 
-    for next_dependency in dependencies[dependency_injectable_factory.factory].values():
+    for next_dependency in registry.dependencies[dependency_injectable_factory.factory].values():
         assert_valid_resolution_path(
-            interfaces=interfaces,
-            factories=factories,
-            dependencies=dependencies,
-            dependency=next_dependency,
-            path=new_path,
-            known_cycle_free_objects=known_cycle_free_objects,
+            registry, dependency=next_dependency, path=new_path, known_cycle_free_objects=known_cycle_free_objects
         )
 
     known_cycle_free_objects.add(object_id)

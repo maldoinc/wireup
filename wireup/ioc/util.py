@@ -257,13 +257,7 @@ def get_valid_injection_annotated_parameters(
     names_to_inject = get_inject_annotated_parameters(target)
 
     for name, parameter in names_to_inject.items():
-        assert_dependency_exists(
-            parameters=container._registry.parameters,
-            is_type_with_qualifier_known=container._registry.is_type_with_qualifier_known,
-            parameter=parameter,
-            target=target,
-            name=name,
-        )
+        assert_dependency_exists(container._registry, parameter=parameter, target=target, name=name)
 
     return names_to_inject
 
