@@ -1,13 +1,14 @@
 import warnings
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from unittest.mock import MagicMock
 
 import pytest
 import wireup
 from wireup import create_sync_container, injectable
-from wireup.errors import WireupError
+from wireup.errors import ContainerCloseError, WireupError
 from wireup.ioc.container.async_container import ScopedAsyncContainer, async_container_force_sync_scope
 from wireup.ioc.container.sync_container import ScopedSyncContainer
+from wireup.ioc.types import InjectableLifetime
 from wireup.util import qualified
 
 from test.unit.services.with_annotations.services import TransientService
@@ -62,6 +63,148 @@ def test_scoped_container_singleton_in_scope() -> None:
 
     with c.enter_scope() as scoped:
         assert scoped.get(SingletonService) is singleton1
+
+
+def test_scoped_container_close_does_not_close_singletons() -> None:
+    singleton_closed = False
+
+    @injectable
+    def singleton_factory() -> Iterator[SingletonService]:
+        yield SingletonService()
+        nonlocal singleton_closed
+        singleton_closed = True
+
+    c = wireup.create_sync_container(injectables=[singleton_factory])
+    singleton_before = c.get(SingletonService)
+
+    scoped = c.enter_scope()
+    assert scoped.get(SingletonService) is singleton_before
+    scoped.close()
+
+    assert c.get(SingletonService) is singleton_before
+    assert not singleton_closed
+
+
+async def test_scoped_async_container_close_does_not_close_singletons() -> None:
+    singleton_closed = False
+
+    @injectable
+    def singleton_factory() -> Iterator[SingletonService]:
+        yield SingletonService()
+        nonlocal singleton_closed
+        singleton_closed = True
+
+    c = wireup.create_async_container(injectables=[singleton_factory])
+    singleton_before = await c.get(SingletonService)
+
+    scoped = c.enter_scope()
+    assert await scoped.get(SingletonService) is singleton_before
+    await scoped.close()
+
+    assert await c.get(SingletonService) is singleton_before
+    assert not singleton_closed
+
+
+@pytest.mark.parametrize("lifetime", ["scoped", "transient"])
+def test_scoped_container_close_with_exception_notifies_factories(lifetime: InjectableLifetime) -> None:
+    error = ValueError("boom")
+    observed: list[BaseException] = []
+    cleanups: list[str] = []
+
+    @injectable(lifetime=lifetime)
+    def factory() -> Iterator[ScopedService]:
+        try:
+            yield ScopedService()
+        except ValueError as e:
+            observed.append(e)
+            raise
+        finally:
+            cleanups.append(lifetime)
+
+    c = wireup.create_sync_container(injectables=[factory])
+
+    scoped = c.enter_scope()
+    scoped.get(ScopedService)
+    scoped.close(error)
+
+    assert observed == [error]
+    assert cleanups == [lifetime]
+    assert scoped._current_scope_exit_stack == []
+
+
+@pytest.mark.parametrize("lifetime", ["scoped", "transient"])
+async def test_scoped_async_container_close_with_exception_notifies_factories(
+    lifetime: InjectableLifetime,
+) -> None:
+    error = ValueError("boom")
+    observed: list[BaseException] = []
+    cleanups: list[str] = []
+
+    @injectable(lifetime=lifetime)
+    async def factory() -> AsyncIterator[ScopedService]:
+        try:
+            yield ScopedService()
+        except ValueError as e:
+            observed.append(e)
+            raise
+        finally:
+            cleanups.append(lifetime)
+
+    c = wireup.create_async_container(injectables=[factory])
+
+    scoped = c.enter_scope()
+    await scoped.get(ScopedService)
+    await scoped.close(error)
+
+    assert observed == [error]
+    assert cleanups == [lifetime]
+    assert scoped._current_scope_exit_stack == []
+
+
+def test_scoped_container_close_with_exception_chains_cleanup_errors() -> None:
+    error = ValueError("boom")
+    teardown_error = RuntimeError("teardown failed")
+
+    @injectable(lifetime="scoped")
+    def factory() -> Iterator[ScopedService]:
+        try:
+            yield ScopedService()
+        finally:
+            raise teardown_error
+
+    c = wireup.create_sync_container(injectables=[factory])
+
+    scoped = c.enter_scope()
+    scoped.get(ScopedService)
+
+    with pytest.raises(ContainerCloseError) as exc_info:
+        scoped.close(error)
+
+    assert exc_info.value.__cause__ is error
+    assert exc_info.value.errors == [teardown_error]
+
+
+async def test_scoped_async_container_close_with_exception_chains_cleanup_errors() -> None:
+    error = ValueError("boom")
+    teardown_error = RuntimeError("teardown failed")
+
+    @injectable(lifetime="scoped")
+    async def factory() -> AsyncIterator[ScopedService]:
+        try:
+            yield ScopedService()
+        finally:
+            raise teardown_error
+
+    c = wireup.create_async_container(injectables=[factory])
+
+    scoped = c.enter_scope()
+    await scoped.get(ScopedService)
+
+    with pytest.raises(ContainerCloseError) as exc_info:
+        await scoped.close(error)
+
+    assert exc_info.value.__cause__ is error
+    assert exc_info.value.errors == [teardown_error]
 
 
 def test_does_not_reuse_transient_service() -> None:
