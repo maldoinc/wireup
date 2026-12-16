@@ -196,7 +196,7 @@ scope = container.enter_scope()
 try:
     service = scope.get(RequestService)  # await scope.get(...) for async scopes
     service.process()
-except Exception as e:
+except BaseException as e:
     scope.close(e)  # await scope.close(e) for async scopes
     raise
 else:
@@ -209,6 +209,8 @@ not re-raise the passed exception unless cleanup itself raises, in which case a
 `ContainerCloseError` chained to the original exception is raised.
 
 If no error handling is needed, `scope.close()` with no arguments runs unconditional teardown.
+
+Once closed, a scope is invalid and must not be used again to resolve dependencies.
 
 Closing a scope only releases the scoped and transient dependencies created in that scope. Singletons live until the root container is closed.
 

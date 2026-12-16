@@ -31,8 +31,10 @@ class ScopedSyncContainer(BareSyncContainer):
 
         :param exc_val: Optional exception being handled. It is thrown into the scope's
             generator factories so they can perform conditional cleanup. It is not re-raised.
+
+        Once closed, the scope is invalid and must not be used to resolve dependencies.
         """
-        self.__exit__(exc_val=exc_val)  # type: ignore[call-arg]
+        self.__exit__(None, exc_val, None)
 
     def __enter__(self) -> Self:
         return self
@@ -53,11 +55,12 @@ class SyncContainer(BareSyncContainer):
     def enter_scope(self, provided: dict[ContainerObjectIdentifier, Any] | None = None, /) -> ScopedSyncContainer:
         """Enter a new scope.
 
-        The returned scope context manager controls the lifetime of scoped dependencies.
-        It must be used as a context manager: `with container.enter_scope() as scope:`.
+        The returned scope controls the lifetime of scoped dependencies.
+        It can be used as a context manager: `with container.enter_scope() as scope:`,
+        or closed explicitly via `scope.close()`.
 
         Scoped dependencies are created once per scope and shared within that scope.
-        They are discarded when the context manager exits.
+        They are discarded when the scope is closed.
 
         See the documentation for more details:
         https://maldoinc.github.io/wireup/latest/lifetimes_and_scopes/#working-with-scopes
