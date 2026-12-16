@@ -212,9 +212,7 @@ def inject_from_container_util(  # noqa: PLR0913
         scoped_container_supplier=scoped_container_supplier,
         context_creator=context_creator,
     )
-    wrapped = res
-
     if hide_annotated_names:
-        wireup.ioc.util.hide_annotated_names(wrapped)
+        wireup.ioc.util.hide_annotated_names(res)
 
-    return wrapped
+    return res
