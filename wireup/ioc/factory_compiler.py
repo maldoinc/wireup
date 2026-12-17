@@ -143,7 +143,6 @@ class FactoryCompiler:
         cg = Codegen()
 
         maybe_async = "async " if factory.is_async else ""
-        cg += f"{maybe_async}def {_WIREUP_GENERATED_FACTORY_NAME}(container):"
         cache_created_instance = lifetime != "transient"
         config_dependencies: dict[str, Any] = {}
         is_singleton = lifetime == "singleton"
@@ -191,14 +190,13 @@ class FactoryCompiler:
 
             cg += "return instance"
 
-        with cg.indent():
+        with cg.block(f"{maybe_async}def {_WIREUP_GENERATED_FACTORY_NAME}(container):"):
             if factory.factory is _scoped_container_factory:
                 # Return the scope itself only if it matches the requested container type.
                 # A sync scope created from an async container shares its compiler, but
                 # cannot return itself as a ScopedAsyncContainer. In that case, look for
                 # a provided instance below, or raise an error if none was provided.
-                cg += "if isinstance(container, OBJ_ID):"
-                with cg.indent():
+                with cg.block("if isinstance(container, OBJ_ID):"):
                     cg += "return container"
 
             if cache_created_instance:
@@ -207,8 +205,7 @@ class FactoryCompiler:
                 else:
                     cg += "storage = container._current_scope_objects"
 
-                cg += "if (res := storage.get(OBJ_ID, _SENTINEL)) is not _SENTINEL:"
-                with cg.indent():
+                with cg.block("if (res := storage.get(OBJ_ID, _SENTINEL)) is not _SENTINEL:"):
                     cg += "return res"
 
                 if lifetime == "singleton" or self._concurrent_scoped_access:
@@ -219,16 +216,10 @@ class FactoryCompiler:
                         else f"container._locks.get_lock(OBJ_FACTORY_KEY, needs_async_lock={needs_async_lock})"
                     )
 
-                    if factory.is_async:
-                        cg += f"async with {lock}:"
-                    else:
-                        cg += f"with {lock}:"
-
-                    with cg.indent():
+                    with cg.block(f"{'async ' if factory.is_async else ''}with {lock}:"):
                         # Use Double-Checked locking for factories
                         # See: https://en.wikipedia.org/wiki/Double-checked_locking
-                        cg += "if (res := storage.get(OBJ_ID, _SENTINEL)) is not _SENTINEL:"
-                        with cg.indent():
+                        with cg.block("if (res := storage.get(OBJ_ID, _SENTINEL)) is not _SENTINEL:"):
                             cg += "return res"
 
                         _generate_factory_body(cg)
