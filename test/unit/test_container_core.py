@@ -450,12 +450,12 @@ def test_container_injectable_depends_on_container_task_scheduler() -> None:
     assert container.get(TaskScheduler).schedule(greet, name="Wireup") == "Hello Wireup"
 
 
+@injectable
 class _FallbackInjectService:
     pass
 
 
 def test_inject_empty_config_param_and_expr() -> None:
-    injectable(_FallbackInjectService)
     container = wireup.create_sync_container(
         injectables=[_FallbackInjectService],
         config={"": "empty_val", "k": "v"},
