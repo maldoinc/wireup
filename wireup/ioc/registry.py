@@ -351,17 +351,24 @@ class ContainerRegistry:
 
             raise DuplicateServiceRegistrationError(klass, qualifier=qualifier)
 
-        def discover_interfaces(bases: tuple[type, ...]) -> None:
+        def discover_interfaces(bases: tuple[type, ...], visited: set[type]) -> None:
             for base in bases:
-                if base and self.is_interface_known(base):
-                    if qualifier in self.interfaces[base]:
+                if not base or base in visited:
+                    continue
+
+                visited.add(base)
+
+                if self.is_interface_known(base):
+                    existing = self.interfaces[base].get(qualifier)
+                    if existing is not None and existing is not klass:
                         raise DuplicateQualifierForInterfaceError(klass, qualifier)
 
                     self.interfaces[base][qualifier] = klass
-                discover_interfaces(base.__bases__)
+
+                discover_interfaces(base.__bases__, visited)
 
         if auto_discover_interfaces and hasattr(klass, "__bases__"):
-            discover_interfaces(klass.__bases__)
+            discover_interfaces(klass.__bases__, set())
 
         self.dependencies[factory_fn] = injectable_get_dependencies(factory_fn)
         self.lifetime[object_id] = lifetime
