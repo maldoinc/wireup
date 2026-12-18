@@ -190,6 +190,36 @@ def test_validates_container_raises_when_cyclical_dependencies() -> None:
         wireup.create_sync_container(injectables=[make_foo, make_bar])
 
 
+def test_validates_container_raises_when_cycle_goes_through_interface() -> None:
+    @wireup.abstract
+    class Notifier: ...
+
+    class Alert:
+        def __init__(self, notifier: Notifier) -> None:
+            self.notifier = notifier
+
+    @wireup.injectable
+    def make_alert(notifier: Notifier) -> Alert:
+        return Alert(notifier)
+
+    @wireup.injectable
+    class EmailNotifier(Notifier):
+        def __init__(self, alert: Alert) -> None:
+            self.alert = alert
+
+    with pytest.raises(
+        WireupError,
+        match=re.escape(
+            f"Circular dependency detected for {Notifier!r} "
+            f"(created via {EmailNotifier.__module__}.{EmailNotifier.__name__})"
+            f"\n -> {Alert!r} (created via {make_alert.__module__}.{make_alert.__name__})"
+            f"\n -> {Notifier!r} (created via {EmailNotifier.__module__}.{EmailNotifier.__name__})"
+            " ! Cycle here"
+        ),
+    ):
+        wireup.create_sync_container(injectables=[Notifier, make_alert, EmailNotifier])
+
+
 def test_validates_container_does_not_raise_when_no_dependency_cycle() -> None:
     class Foo:
         def __init__(self, bar): ...

@@ -134,9 +134,15 @@ def assert_valid_resolution_path(  # noqa: PLR0913
     known_cycle_free_objects: set[ContainerObjectIdentifier],
 ) -> None:
     """Assert that the resolution path for a dependency does not create a cycle."""
-    if dependency.klass in interfaces or dependency.is_parameter:
+    if dependency.is_parameter:
         return
-    object_id = get_container_object_id(dependency.klass, dependency.qualifier_value)
+
+    # Dependencies on an interface resolve to its implementation, so walk the
+    # implementation's dependencies too. Skipping interface edges would let a
+    # cycle through an interface slip past validation and recurse forever
+    # when the registry later walks the graph to compute async flags.
+    implementation = interfaces.get(dependency.klass, {}).get(dependency.qualifier_value, dependency.klass)
+    object_id = get_container_object_id(implementation, dependency.qualifier_value)
 
     # A dependency whose subtree came back clean cannot lead to a cycle. Were it part of one,
     # the walk would have come back to it while it was still on the current path.
@@ -152,7 +158,13 @@ def assert_valid_resolution_path(  # noqa: PLR0913
 
     new_path: list[tuple[AnnotatedParameter, Any]] = [*path, (dependency, dependency_injectable_factory)]
 
-    if any(p.klass == dependency.klass and p.qualifier_value == dependency.qualifier_value for p, _ in path):
+    # The same factory can be reached via an interface and via its implementation
+    # class, so compare factories as well as the requested type.
+    if any(
+        (p.klass == dependency.klass and p.qualifier_value == dependency.qualifier_value)
+        or factory is dependency_injectable_factory
+        for p, factory in path
+    ):
 
         def stringify_dependency(p: AnnotatedParameter, factory: Any) -> str:
             descriptors = [
