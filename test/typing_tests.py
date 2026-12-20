@@ -16,6 +16,7 @@ from wireup import (
     instance,
     wrap_with_dependencies,
 )
+from wireup.ioc.types import InjectableType
 
 
 @injectable
@@ -108,6 +109,21 @@ def check_injected_annotations(
     assert_type(repositories, list[Repository])
     assert_type(named, Repository)
     assert_type(config, str)
+
+
+def check_inject_arguments() -> None:
+    assert_type(Inject(), InjectableType)
+    assert_type(Inject(config="name"), InjectableType)
+    assert_type(Inject(param="name"), InjectableType)
+    assert_type(Inject(expr="${name}"), InjectableType)
+    assert_type(Inject(qualifier="named"), InjectableType)
+
+    Inject(config="name", param="legacy")  # type: ignore[call-overload]
+    Inject(config="name", expr="${name}")  # type: ignore[call-overload]
+    Inject(config="name", qualifier="named")  # type: ignore[call-overload]
+    Inject(param="name", expr="${name}")  # type: ignore[call-overload]
+    Inject(param="name", qualifier="named")  # type: ignore[call-overload]
+    Inject(expr="${name}", qualifier="named")  # type: ignore[call-overload]
 
 
 P = ParamSpec("P")

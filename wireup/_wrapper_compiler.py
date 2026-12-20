@@ -45,8 +45,7 @@ def compile_injection_wrapper(
     }
 
     gen = Codegen()
-    gen += f"{'async ' if target_is_async else ''}def {func_name}(*args, **kwargs):"
-    with gen.indent():
+    with gen.block(f"{'async ' if target_is_async else ''}def {func_name}(*args, **kwargs):"):
         generate_injection_body(
             gen,
             names_to_inject,
@@ -96,8 +95,7 @@ def generate_injection_body(  # noqa: PLR0913, PLR0917
         else:
             scope_manager = f"_wireup_container.enter_scope({created_context})"
 
-        gen += f"{'async ' if is_async else ''}with {scope_manager} as scope:"
-        with gen.indent():
+        with gen.block(f"{'async ' if is_async else ''}with {scope_manager} as scope:"):
             _generate_injection(gen, names_to_inject, target_type, container, namespace)
         return
 
@@ -183,11 +181,11 @@ def _generate_injection(  # noqa: C901, PLR0912
                 gen += f"kwargs['{name}'] = scope._synchronous_get({args_str})"
 
     if target_type == CallableType.ASYNC_GENERATOR:
-        gen += "async with _wireup_aclosing(_wireup_target(*args, **kwargs)) as _wireup_generator:"
-        with gen.indent():
-            gen += "async for item in _wireup_generator:"
-            with gen.indent():
-                gen += "yield item"
+        with (
+            gen.block("async with _wireup_aclosing(_wireup_target(*args, **kwargs)) as _wireup_generator:"),
+            gen.block("async for item in _wireup_generator:"),
+        ):
+            gen += "yield item"
     elif target_type in GENERATOR_CALLABLE_TYPES:
         gen += "yield from _wireup_target(*args, **kwargs)"
     else:

@@ -92,45 +92,48 @@ class FactoryCompiler:
     def compile(self, copy_singletons_from: FactoryCompiler | None = None) -> None:
         for impl, qualifiers in self._registry.impls.items():
             for qualifier in qualifiers:
-                obj_id = get_container_object_id(impl, qualifier)
-
-                if obj_id in self.factories:
-                    continue
-
-                if (
-                    copy_singletons_from
-                    and (compiled := copy_singletons_from.factories.get(obj_id))
-                    and self._registry.lifetime[get_container_object_id(impl, qualifier)] == "singleton"
-                ):
-                    self.factories[obj_id] = compiled
-                    continue
-
-                self.factories[obj_id] = self._compile_and_create_function(
-                    self._registry.factories[get_container_object_id(impl, qualifier)],
-                    impl,
-                    qualifier,
+                self._compile_and_store_factory(
+                    registered_type=impl,
+                    impl=impl,
+                    qualifier=qualifier,
+                    copy_singletons_from=copy_singletons_from,
                 )
 
         for interface, impls in self._registry.interfaces.items():
             for qualifier, impl in impls.items():
-                obj_id = get_container_object_id(interface, qualifier)
-
-                if obj_id in self.factories:
-                    continue
-
-                if (
-                    copy_singletons_from
-                    and (compiled := copy_singletons_from.factories.get(obj_id))
-                    and self._registry.lifetime[get_container_object_id(impl, qualifier)] == "singleton"
-                ):
-                    self.factories[obj_id] = compiled
-                    continue
-
-                self.factories[obj_id] = self._compile_and_create_function(
-                    self._registry.factories[get_container_object_id(impl, qualifier)],
-                    interface,
-                    qualifier,
+                self._compile_and_store_factory(
+                    registered_type=interface,
+                    impl=impl,
+                    qualifier=qualifier,
+                    copy_singletons_from=copy_singletons_from,
                 )
+
+    def _compile_and_store_factory(
+        self,
+        *,
+        registered_type: type,
+        impl: type,
+        qualifier: Qualifier | None,
+        copy_singletons_from: FactoryCompiler | None,
+    ) -> None:
+        obj_id = get_container_object_id(registered_type, qualifier)
+        if obj_id in self.factories:
+            return
+
+        impl_obj_id = get_container_object_id(impl, qualifier)
+        if (
+            copy_singletons_from
+            and (compiled := copy_singletons_from.factories.get(obj_id))
+            and self._registry.lifetime[impl_obj_id] == "singleton"
+        ):
+            self.factories[obj_id] = compiled
+            return
+
+        self.factories[obj_id] = self._compile_and_create_function(
+            self._registry.factories[impl_obj_id],
+            registered_type,
+            qualifier,
+        )
 
     def _get_factory_code(  # noqa: C901, PLR0915
         self,
@@ -143,7 +146,6 @@ class FactoryCompiler:
         cg = Codegen()
 
         maybe_async = "async " if factory.is_async else ""
-        cg += f"{maybe_async}def {_WIREUP_GENERATED_FACTORY_NAME}(container):"
         cache_created_instance = lifetime != "transient"
         config_dependencies: dict[str, Any] = {}
         is_singleton = lifetime == "singleton"
@@ -191,14 +193,13 @@ class FactoryCompiler:
 
             cg += "return instance"
 
-        with cg.indent():
+        with cg.block(f"{maybe_async}def {_WIREUP_GENERATED_FACTORY_NAME}(container):"):
             if factory.factory is _scoped_container_factory:
                 # Return the scope itself only if it matches the requested container type.
                 # A sync scope created from an async container shares its compiler, but
                 # cannot return itself as a ScopedAsyncContainer. In that case, look for
                 # a provided instance below, or raise an error if none was provided.
-                cg += "if isinstance(container, OBJ_ID):"
-                with cg.indent():
+                with cg.block("if isinstance(container, OBJ_ID):"):
                     cg += "return container"
 
             if cache_created_instance:
@@ -207,8 +208,7 @@ class FactoryCompiler:
                 else:
                     cg += "storage = container._current_scope_objects"
 
-                cg += "if (res := storage.get(OBJ_ID, _SENTINEL)) is not _SENTINEL:"
-                with cg.indent():
+                with cg.block("if (res := storage.get(OBJ_ID, _SENTINEL)) is not _SENTINEL:"):
                     cg += "return res"
 
                 if lifetime == "singleton" or self._concurrent_scoped_access:
@@ -219,16 +219,10 @@ class FactoryCompiler:
                         else f"container._locks.get_lock(OBJ_FACTORY_KEY, needs_async_lock={needs_async_lock})"
                     )
 
-                    if factory.is_async:
-                        cg += f"async with {lock}:"
-                    else:
-                        cg += f"with {lock}:"
-
-                    with cg.indent():
+                    with cg.block(f"{'async ' if factory.is_async else ''}with {lock}:"):
                         # Use Double-Checked locking for factories
                         # See: https://en.wikipedia.org/wiki/Double-checked_locking
-                        cg += "if (res := storage.get(OBJ_ID, _SENTINEL)) is not _SENTINEL:"
-                        with cg.indent():
+                        with cg.block("if (res := storage.get(OBJ_ID, _SENTINEL)) is not _SENTINEL:"):
                             cg += "return res"
 
                         _generate_factory_body(cg)

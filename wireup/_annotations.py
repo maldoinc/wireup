@@ -26,6 +26,26 @@ if TYPE_CHECKING:
 _UNSET = object()
 
 
+@overload
+def Inject(*, config: str) -> InjectableType: ...
+
+
+@overload
+def Inject(*, param: str) -> InjectableType: ...
+
+
+@overload
+def Inject(*, expr: str) -> InjectableType: ...
+
+
+@overload
+def Inject(*, qualifier: Qualifier | None) -> InjectableType: ...
+
+
+@overload
+def Inject() -> InjectableType: ...
+
+
 def Inject(  # noqa: N802
     *,
     config: str | None = None,
