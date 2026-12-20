@@ -312,6 +312,52 @@ def test_services_from_multiple_bases_are_injected():
     assert foo_another.foo == "bar_multiple_bases"
 
 
+def test_impl_with_diamond_interface_hierarchy_is_registered_for_every_interface():
+    @abstract
+    class Root: ...
+
+    @abstract
+    class Left(Root): ...
+
+    @abstract
+    class Right(Root): ...
+
+    @injectable
+    class Impl(Left, Right): ...
+
+    container = wireup.create_sync_container(injectables=[Root, Left, Right, Impl])
+    impl = container.get(Impl)
+
+    assert container.get(Root) is impl
+    assert container.get(Left) is impl
+    assert container.get(Right) is impl
+
+
+def test_diamond_interface_hierarchy_still_detects_qualifier_conflicts():
+    @abstract
+    class Root: ...
+
+    @abstract
+    class Left(Root): ...
+
+    @abstract
+    class Right(Root): ...
+
+    @injectable
+    class Impl(Left, Right): ...
+
+    @injectable
+    class Other(Root): ...
+
+    with pytest.raises(
+        DuplicateQualifierForInterfaceError,
+        match=re.escape(
+            f"Cannot register implementation class {Other!r} for {Root} as it already exists",
+        ),
+    ):
+        wireup.create_sync_container(injectables=[Root, Left, Right, Impl, Other])
+
+
 def test_inject_qualifier_on_unknown_type():
     with pytest.raises(
         UnknownServiceRequestedError,
