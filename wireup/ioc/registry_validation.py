@@ -123,7 +123,7 @@ def assert_valid_resolution_path(
     # implementation's dependencies too. Skipping interface edges would let a
     # cycle through an interface slip past validation and recurse forever
     # when the registry later walks the graph to compute async flags.
-    implementation = registry.interfaces.get(dependency.klass, {}).get(dependency.qualifier_value, dependency.klass)
+    implementation = registry.get_implementation(dependency.klass, dependency.qualifier_value)
     object_id = get_container_object_id(implementation, dependency.qualifier_value)
 
     # A dependency whose subtree came back clean cannot lead to a cycle. Were it part of one,
