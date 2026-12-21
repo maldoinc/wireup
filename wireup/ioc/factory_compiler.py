@@ -74,6 +74,7 @@ class FactoryCompiler:
         "_concurrent_scoped_access",
         "_is_scoped_container",
         "_registry",
+        "_singleton_locks",
         "factories",
     )
 
@@ -88,6 +89,7 @@ class FactoryCompiler:
         self._is_scoped_container = is_scoped_container
         self._concurrent_scoped_access = concurrent_scoped_access
         self.factories: dict[ContainerObjectIdentifier, CompiledFactory] = {}
+        self._singleton_locks: dict[ContainerObjectIdentifier, asyncio.Lock | threading.Lock] = {}
 
     def compile(self, copy_singletons_from: FactoryCompiler | None = None) -> None:
         for impl, qualifiers in self._registry.impls.items():
@@ -216,7 +218,7 @@ class FactoryCompiler:
                     lock = (
                         "_singleton_lock"
                         if lifetime == "singleton"
-                        else f"container._locks.get_lock(OBJ_FACTORY_KEY, needs_async_lock={needs_async_lock})"
+                        else f"container._locks.get_lock(OBJ_ID, needs_async_lock={needs_async_lock})"
                     )
 
                     with cg.block(f"{'async ' if factory.is_async else ''}with {lock}:"):
@@ -283,7 +285,9 @@ class FactoryCompiler:
             }
 
             if result.needs_global_lock:
-                namespace["_singleton_lock"] = asyncio.Lock() if result.is_async else threading.Lock()
+                namespace["_singleton_lock"] = self._get_singleton_lock(
+                    resolved_obj_id, needs_async_lock=result.is_async
+                )
 
             compiled_code = compile(result.source, f"<{_WIREUP_GENERATED_FACTORY_NAME}_{obj_id}>", "exec")
             exec(compiled_code, namespace)  # noqa: S102
@@ -293,6 +297,19 @@ class FactoryCompiler:
         except Exception as e:
             msg = f"Failed to compile generated factory {obj_id}: {e}"
             raise WireupError(msg) from e
+
+    def _get_singleton_lock(
+        self,
+        obj_id: ContainerObjectIdentifier,
+        *,
+        needs_async_lock: bool,
+    ) -> asyncio.Lock | threading.Lock:
+        """Return a lock shared by every factory that resolves to the same concrete object."""
+        lock = self._singleton_locks.get(obj_id)
+        if lock is None:
+            lock = asyncio.Lock() if needs_async_lock else threading.Lock()
+            self._singleton_locks[obj_id] = lock
+        return lock
 
     @staticmethod
     def _create_scope_mismatch_error_factory(

@@ -25,7 +25,7 @@ scopes=(
   benchmarks
   celery
   click
-  codegen
+  compiler
   config
   container
   decorators

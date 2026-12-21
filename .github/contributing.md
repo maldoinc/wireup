@@ -45,7 +45,7 @@ Examples:
 feat(fastapi): add close_on_shutdown integration option
 fix(validation): detect circular dependencies through interfaces
 docs(container): document container.has
-refactor(codegen): use block context and iadd
+refactor(compiler): use block context and iadd
 ```
 
 `make install` installs the local commit message hook automatically.
