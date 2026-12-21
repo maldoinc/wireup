@@ -93,7 +93,10 @@ def _function_get_unwrapped_return_type(fn: Callable[..., T]) -> type[T] | None:
 
     if ret := fn.__annotations__.get("return"):
         ret = ensure_is_type(ret, globalns_supplier=lambda: get_globals(fn))
-        if not ret:
+        # Postponed annotations make the return type the string "None". Evaluating it yields
+        # `None`, which _eval_type_native normalizes to `type(None)` on Python 3.13+. Since
+        # `type(None)` is truthy, `not ret` alone would treat it as a real return type.
+        if ret is None or ret is type(None):
             return None
 
         if inspect.isgeneratorfunction(fn) or inspect.isasyncgenfunction(fn):
