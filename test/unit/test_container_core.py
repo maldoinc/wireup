@@ -550,3 +550,28 @@ def test_unknown_service_error_preserves_falsy_qualifier(qualifier: object) -> N
         match=re.escape(f"Cannot create unknown injectable {str!r} with qualifier '{qualifier}'."),
     ):
         container.get(str, qualifier=qualifier)  # type: ignore[arg-type]
+
+
+@pytest.mark.filterwarnings("ignore:Deprecated:FutureWarning")
+def test_mixed_abstract_and_as_type_registration_is_order_independent() -> None:
+    @abstract
+    class Interface:
+        pass
+
+    @injectable(as_type=Interface)
+    class ViaAsType(Interface):
+        pass
+
+    @injectable
+    class ViaDiscovery(Interface):
+        pass
+
+    for injectables in (
+        [Interface, ViaAsType, ViaDiscovery],
+        [Interface, ViaDiscovery, ViaAsType],
+    ):
+        with pytest.raises(
+            DuplicateServiceRegistrationError,
+            match=re.escape(f"Cannot register type {Interface!r} as it already exists."),
+        ):
+            wireup.create_sync_container(injectables=injectables)

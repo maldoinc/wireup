@@ -291,7 +291,7 @@ class ContainerRegistry:
 
                 factory.is_async = _is_dependency_async(impl, qualifier)
 
-    def _register(  # noqa: PLR0913
+    def _register(  # noqa: C901, PLR0913
         self,
         klass: type[Any],
         factory_fn: Callable[..., Any],
@@ -333,6 +333,10 @@ class ContainerRegistry:
                     existing = self.interfaces[base].get(qualifier)
                     if existing is not None and existing is not klass:
                         raise DuplicateQualifierForInterfaceError(klass, qualifier)
+
+                    if qualifier in self.impls.get(base, ()):
+                        # The interface key was already registered directly (for example via as_type).
+                        raise DuplicateServiceRegistrationError(base, qualifier)
 
                     self.interfaces[base][qualifier] = klass
 
