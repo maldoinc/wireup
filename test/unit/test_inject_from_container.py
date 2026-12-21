@@ -539,3 +539,25 @@ def test_mixed_lifetime_injection_optimizes_correctly_scoped_first() -> None:
     s, sc = target()
     assert s is container.get(SingletonService)
     assert isinstance(sc, ScopedService)
+
+
+def test_unknown_annotated_dependency_with_default_uses_python_default() -> None:
+    class Missing: ...
+
+    container = wireup.create_sync_container()
+
+    @inject_from_container(container)
+    def target(missing: Injected[Missing] = "fallback"):  # type: ignore[assignment]
+        return missing
+
+    assert target() == "fallback"
+
+
+def test_unknown_config_dependency_with_default_uses_python_default() -> None:
+    container = wireup.create_sync_container()
+
+    @inject_from_container(container)
+    def target(value: Annotated[str, Inject(config="missing")] = "fallback") -> str:
+        return value
+
+    assert target() == "fallback"

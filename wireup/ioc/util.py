@@ -255,11 +255,22 @@ def get_valid_injection_annotated_parameters(
     container: BaseContainer, target: AnyCallable
 ) -> dict[str, AnnotatedParameter]:
     names_to_inject = get_inject_annotated_parameters(target)
+    valid_names: dict[str, AnnotatedParameter] = {}
 
     for name, parameter in names_to_inject.items():
-        assert_dependency_exists(container._registry, parameter=parameter, target=target, name=name)
+        try:
+            assert_dependency_exists(container._registry, parameter=parameter, target=target, name=name)
+        except WireupError:
+            # Mirror constructor and factory resolution: an unknown annotation with a
+            # default value falls back to Python's default instead of failing.
+            if parameter.has_default_value:
+                continue
 
-    return names_to_inject
+            raise
+
+        valid_names[name] = parameter
+
+    return valid_names
 
 
 def injection_requires_scope(names_to_inject: dict[str, AnnotatedParameter], container: BaseContainer) -> bool:
