@@ -539,3 +539,14 @@ def test_inject_empty_config_param_and_expr() -> None:
         @wireup.inject_from_container(empty_container)
         def missing_empty_config(_val: Annotated[str, Inject(config="")]) -> None:
             pass
+
+
+@pytest.mark.parametrize("qualifier", [0, "", False], ids=["zero", "empty", "false"])
+def test_unknown_service_error_preserves_falsy_qualifier(qualifier: object) -> None:
+    container = wireup.create_sync_container()
+
+    with pytest.raises(
+        UnknownServiceRequestedError,
+        match=re.escape(f"Cannot create unknown injectable {str!r} with qualifier '{qualifier}'."),
+    ):
+        container.get(str, qualifier=qualifier)  # type: ignore[arg-type]

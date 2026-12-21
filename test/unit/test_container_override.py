@@ -806,3 +806,15 @@ def test_override_restores_singleton_rebound_factory_sync_with_qualifier():
 
     assert container.get(QualifiedSingleton, qualifier=0) is original_instance
     assert container._compiler.factories[obj_id].factory is rebound_factory
+
+
+@pytest.mark.parametrize("qualifier", [0, "", False], ids=["zero", "empty", "false"])
+def test_override_unknown_error_preserves_falsy_qualifier(qualifier: object) -> None:
+    container = wireup.create_sync_container(injectables=[Foo, FooImpl])
+
+    with pytest.raises(
+        UnknownOverrideRequestedError,
+        match=re.escape(f"Cannot override unknown {unittest.TestCase!r} with qualifier '{qualifier}'."),
+    ):
+        with container.override({qualified(unittest.TestCase, qualifier): MagicMock()}):  # type: ignore[arg-type]
+            pass
