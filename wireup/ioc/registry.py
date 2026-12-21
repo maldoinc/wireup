@@ -16,6 +16,7 @@ from wireup.errors import (
     InvalidAsTypeError,
     InvalidRegistrationTypeError,
     UnknownQualifiedServiceRequestedError,
+    WireupError,
 )
 from wireup.ioc.configuration import ConfigStore
 from wireup.ioc.dependency_introspection import injectable_get_dependencies
@@ -32,6 +33,7 @@ from wireup.ioc.types import (
     get_container_object_id,
 )
 from wireup.ioc.util import ensure_is_type, get_callable_type, get_globals
+from wireup.util import stringify_type
 
 if TYPE_CHECKING:
     from wireup._annotations import AbstractDeclaration, InjectableDeclaration
@@ -296,6 +298,13 @@ class ContainerRegistry:
         auto_discover_interfaces: bool,
         is_synthetic_factory: bool = False,
     ) -> None:
+        if lifetime not in {"singleton", "scoped", "transient"}:
+            msg = (
+                f"Invalid lifetime {lifetime!r} for {stringify_type(factory_fn)}. "
+                "Supported lifetimes are 'singleton', 'scoped', and 'transient'."
+            )
+            raise WireupError(msg)
+
         type_analysis = analyze_type(klass)
         klass = type_analysis.normalized_type
 

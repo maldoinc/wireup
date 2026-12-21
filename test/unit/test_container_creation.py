@@ -565,3 +565,12 @@ def test_registers_abstract() -> None:
 
     container = wireup.create_sync_container(injectables=[Foo, FooImpl])
     assert isinstance(container.get(Foo), FooImpl)
+
+
+def test_invalid_lifetime_is_rejected() -> None:
+    @wireup.injectable(lifetime="request")  # type: ignore[arg-type]
+    class InvalidLifetime:
+        pass
+
+    with pytest.raises(WireupError, match=r"Invalid lifetime 'request'"):
+        wireup.create_sync_container(injectables=[InvalidLifetime])
