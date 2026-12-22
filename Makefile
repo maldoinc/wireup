@@ -9,6 +9,7 @@ DOCS_CODE_LINE_LEN=82
 install:
 	pip install uv
 	uv sync --group dev
+	uv run prek install --prepare-hooks
 
 lint: check-fmt check-ruff check-mypy check-docs
 
