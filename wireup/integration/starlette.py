@@ -56,7 +56,7 @@ class WireupAsgiMiddleware:
                 request_container.reset(token)
 
 
-def _update_lifespan(app: Starlette) -> None:
+def _update_lifespan(app: Starlette, *, close_on_shutdown: bool) -> None:
     old_lifespan = app.router.lifespan_context
 
     @contextlib.asynccontextmanager
@@ -64,20 +64,26 @@ def _update_lifespan(app: Starlette) -> None:
         async with old_lifespan(app) as state:
             yield state
 
-        await get_app_container(app).close()
+        if close_on_shutdown:
+            await get_app_container(app).close()
 
     app.router.lifespan_context = lifespan
 
 
-def setup(container: AsyncContainer, app: Starlette) -> None:
+def setup(container: AsyncContainer, app: Starlette, *, close_on_shutdown: bool = True) -> None:
     """Integrate Wireup with a Starlette application.
 
     This sets up the application to use Wireup's dependency injection system and closes the container
     on application shutdown. Note, for this to work correctly, there should be no more middleware added after the call
     to this function.
+
+    :param container: An async container created via `wireup.create_async_container`.
+    :param app: The Starlette application to integrate with.
+    :param close_on_shutdown: If True, the container is closed when the Starlette lifespan shuts down.
+    Set to False when the container lifecycle is managed externally or shared with mounted applications.
     """
 
-    _update_lifespan(app)
+    _update_lifespan(app, close_on_shutdown=close_on_shutdown)
     app.state.wireup_container = container
     app.add_middleware(WireupAsgiMiddleware)
     _expose_wireup_task(container)

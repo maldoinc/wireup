@@ -162,6 +162,12 @@ for more examples.
 The integration automatically manages the container lifecycle. It hooks into AIOHTTP's `on_cleanup` signal to ensure the
 container is properly closed and resources are released when the application stops.
 
+Set `close_on_shutdown=False` when the container lifecycle is managed externally or shared with other applications:
+
+```python
+wireup.integration.aiohttp.setup(container, app, close_on_shutdown=False)
+```
+
 ### Routes and type checker
 
 If you're using a type checker, then you may notice it showing type errors when adding dependencies to aio handlers.
