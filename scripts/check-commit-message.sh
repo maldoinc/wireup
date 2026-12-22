@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 # Validate one Conventional Commit message.
-# This file is the single source of truth for allowed types, scopes, and header rules.
 
 set -euo pipefail
 
@@ -19,30 +18,32 @@ types=(
 )
 
 scopes=(
-  aiohttp
+  # Core
   annotations
-  asgi
   benchmarks
-  celery
-  click
   compiler
   config
   container
   decorators
   discovery
-  django
   errors
-  fastapi
-  fastmcp
-  flask
   override
   registry
   scopes
+  validation
+
+  # Integrations
+  aiohttp
+  asgi
+  celery
+  click
+  django
+  fastapi
+  fastmcp
+  flask
   starlette
   strawberry
   typer
-  util
-  validation
 )
 
 if [[ $# -gt 1 ]]; then
