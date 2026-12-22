@@ -1,9 +1,17 @@
 default_install_hook_types:
+  - pre-commit
   - commit-msg
 
 repos:
   - repo: local
     hooks:
+      - id: lint
+        name: Run make lint
+        entry: make lint
+        language: system
+        stages: [pre-commit]
+        pass_filenames: false
+        always_run: true
       - id: conventional-commit
         name: Validate conventional commit message
         entry: scripts/check-commit-message.sh
