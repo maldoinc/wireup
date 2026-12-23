@@ -57,6 +57,16 @@ class BareAsyncContainer(BaseContainer):
 class ScopedAsyncContainer(BareAsyncContainer):
     __slots__ = ()
 
+    async def close(self, exc_val: BaseException | None = None) -> None:
+        """Close the scope and clean up its scoped and transient dependencies.
+
+        :param exc_val: Optional exception being handled. It is thrown into the scope's
+            generator factories so they can perform conditional cleanup. It is not re-raised.
+
+        Once closed, the scope is invalid and must not be used to resolve dependencies.
+        """
+        await self.__aexit__(exc_val=exc_val)
+
     async def __aenter__(self) -> Self:
         return self
 
@@ -76,11 +86,12 @@ class AsyncContainer(BareAsyncContainer):
     def enter_scope(self, provided: dict[ContainerObjectIdentifier, Any] | None = None, /) -> ScopedAsyncContainer:
         """Enter a new scope.
 
-        The returned scope context manager controls the lifetime of scoped dependencies.
-        It must be used as an async context manager: `async with container.enter_scope() as scope:`.
+        The returned scope controls the lifetime of scoped dependencies.
+        It can be used as an async context manager: `async with container.enter_scope() as scope:`,
+        or closed explicitly via `await scope.close()`.
 
         Scoped dependencies are created once per scope and shared within that scope.
-        They are discarded when the context manager exits.
+        They are discarded when the scope is closed.
 
         See the documentation for more details:
         https://maldoinc.github.io/wireup/latest/lifetimes_and_scopes/#working-with-scopes

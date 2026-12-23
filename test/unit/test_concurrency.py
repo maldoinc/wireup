@@ -1,7 +1,10 @@
 import asyncio
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
-from wireup import create_async_container, injectable
+from wireup import abstract, create_async_container, create_sync_container, injectable
 
 
 class Counter:
@@ -96,3 +99,102 @@ async def test_singleton_concurrency_cross_scope(counter_factory) -> None:
 
         unique_instances = set(results)
         assert len(unique_instances) == 1, f"Expected 1 singleton instance, got {len(unique_instances)}"
+
+
+@pytest.mark.filterwarnings("ignore:Deprecated:FutureWarning")
+async def test_singleton_concurrency_via_legacy_interface_alias() -> None:
+    @abstract
+    class Interface:
+        pass
+
+    class Implementation(Interface):
+        pass
+
+    created: list[Implementation] = []
+
+    @injectable
+    async def make_implementation() -> Implementation:
+        await asyncio.sleep(0.01)
+        instance = Implementation()
+        created.append(instance)
+        return instance
+
+    container = create_async_container(injectables=[Interface, make_implementation])
+
+    via_interface, via_concrete = await asyncio.gather(
+        container.get(Interface),
+        container.get(Implementation),
+    )
+
+    assert via_interface is via_concrete
+    assert len(created) == 1
+    assert await container.get(Interface) is await container.get(Implementation)
+
+
+@pytest.mark.filterwarnings("ignore:Deprecated:FutureWarning")
+async def test_scoped_concurrency_same_scope_via_legacy_interface_alias() -> None:
+    @abstract
+    class Interface:
+        pass
+
+    class Implementation(Interface):
+        pass
+
+    created: list[Implementation] = []
+
+    @injectable(lifetime="scoped")
+    async def make_implementation() -> Implementation:
+        await asyncio.sleep(0.01)
+        instance = Implementation()
+        created.append(instance)
+        return instance
+
+    container = create_async_container(
+        injectables=[Interface, make_implementation],
+        concurrent_scoped_access=True,
+    )
+
+    async with container.enter_scope() as scope:
+        via_interface, via_concrete = await asyncio.gather(
+            scope.get(Interface),
+            scope.get(Implementation),
+        )
+
+        assert via_interface is via_concrete
+        assert len(created) == 1
+        assert await scope.get(Interface) is await scope.get(Implementation)
+
+
+@pytest.mark.filterwarnings("ignore:Deprecated:FutureWarning")
+def test_sync_singleton_concurrency_via_legacy_interface_alias() -> None:
+    @abstract
+    class Interface:
+        pass
+
+    class Implementation(Interface):
+        pass
+
+    created: list[Implementation] = []
+    barrier = threading.Barrier(2)
+
+    @injectable
+    def make_implementation() -> Implementation:
+        time.sleep(0.05)
+        instance = Implementation()
+        created.append(instance)
+        return instance
+
+    container = create_sync_container(injectables=[Interface, make_implementation])
+
+    def resolve(target: type) -> object:
+        barrier.wait(timeout=5)
+        return container.get(target)
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        via_interface_future = executor.submit(resolve, Interface)
+        via_concrete_future = executor.submit(resolve, Implementation)
+        via_interface = via_interface_future.result(timeout=5)
+        via_concrete = via_concrete_future.result(timeout=5)
+
+    assert via_interface is via_concrete
+    assert len(created) == 1

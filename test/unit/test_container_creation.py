@@ -190,6 +190,36 @@ def test_validates_container_raises_when_cyclical_dependencies() -> None:
         wireup.create_sync_container(injectables=[make_foo, make_bar])
 
 
+def test_validates_container_raises_when_cycle_goes_through_interface() -> None:
+    @wireup.abstract
+    class Notifier: ...
+
+    class Alert:
+        def __init__(self, notifier: Notifier) -> None:
+            self.notifier = notifier
+
+    @wireup.injectable
+    def make_alert(notifier: Notifier) -> Alert:
+        return Alert(notifier)
+
+    @wireup.injectable
+    class EmailNotifier(Notifier):
+        def __init__(self, alert: Alert) -> None:
+            self.alert = alert
+
+    with pytest.raises(
+        WireupError,
+        match=re.escape(
+            f"Circular dependency detected for {Notifier!r} "
+            f"(created via {EmailNotifier.__module__}.{EmailNotifier.__name__})"
+            f"\n -> {Alert!r} (created via {make_alert.__module__}.{make_alert.__name__})"
+            f"\n -> {Notifier!r} (created via {EmailNotifier.__module__}.{EmailNotifier.__name__})"
+            " ! Cycle here"
+        ),
+    ):
+        wireup.create_sync_container(injectables=[Notifier, make_alert, EmailNotifier])
+
+
 def test_validates_container_does_not_raise_when_no_dependency_cycle() -> None:
     class Foo:
         def __init__(self, bar): ...
@@ -314,14 +344,14 @@ def test_validates_container_walks_shared_dependencies_once(monkeypatch: pytest.
     descended: list[type] = []
     walk = registry_validation.assert_valid_resolution_path
 
-    def recording_walk(**kwargs) -> None:
+    def recording_walk(registry, **kwargs) -> None:
         dependency = kwargs["dependency"]
         reached.append(dependency.klass)
         object_id = get_container_object_id(dependency.klass, dependency.qualifier_value)
         # Dependencies known to be cycle-free return immediately, only record the rest.
         if object_id not in kwargs["known_cycle_free_objects"]:
             descended.append(dependency.klass)
-        walk(**kwargs)
+        walk(registry, **kwargs)
 
     monkeypatch.setattr(registry_validation, "assert_valid_resolution_path", recording_walk)
     wireup.create_sync_container(injectables=[Leaf, Shared, Foo, Bar, Baz])
@@ -535,3 +565,12 @@ def test_registers_abstract() -> None:
 
     container = wireup.create_sync_container(injectables=[Foo, FooImpl])
     assert isinstance(container.get(Foo), FooImpl)
+
+
+def test_invalid_lifetime_is_rejected() -> None:
+    @wireup.injectable(lifetime="request")  # type: ignore[arg-type]
+    class InvalidLifetime:
+        pass
+
+    with pytest.raises(WireupError, match=r"Invalid lifetime 'request'"):
+        wireup.create_sync_container(injectables=[InvalidLifetime])

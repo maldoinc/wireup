@@ -12,8 +12,12 @@ if TYPE_CHECKING:
 __all__ = ["get_app_container", "get_request_container", "inject", "setup"]
 
 
-def setup(container: AsyncContainer, mcp: Any) -> None:
-    """Integrate Wireup with a FastMCP instance."""
+def setup(container: AsyncContainer, mcp: Any, *, close_on_shutdown: bool = True) -> None:
+    """Integrate Wireup with a FastMCP instance.
+
+    :param close_on_shutdown: If True, the container is closed when the FastMCP HTTP app lifespan shuts down.
+    Set to False when the container lifecycle is managed externally or shared with mounted applications.
+    """
     if not hasattr(mcp, "http_app"):
         msg = "Expected a FastMCP instance with an 'http_app' method."
         raise TypeError(msg)
@@ -26,7 +30,7 @@ def setup(container: AsyncContainer, mcp: Any) -> None:
     def wrapped_http_app(*args: Any, **kwargs: Any) -> Any:
         app = original_http_app(*args, **kwargs)
         if not hasattr(app.state, "wireup_container"):
-            setup_starlette(container, app)
+            setup_starlette(container, app, close_on_shutdown=close_on_shutdown)
         return app
 
     wrapped_http_app.__wireup_fastmcp_wrapped__ = True  # type: ignore[attr-defined]

@@ -9,6 +9,7 @@ from typing import Annotated, get_args
 import pytest
 import wireup
 from wireup import Injected, inject_from_container
+from wireup.errors import FactoryReturnTypeIsEmptyError
 from wireup.ioc.util import ensure_is_type
 
 
@@ -71,3 +72,12 @@ def test_eval_type_backport_not_imported_on_py311_and_newer() -> None:
     # On Python 3.11+, eval_type_backport should not be imported since native
     # typing._eval_type either resolves the annotation or reports its error.
     assert "eval_type_backport" not in sys.modules
+
+
+def test_factory_returning_none_with_future_annotations_is_rejected() -> None:
+    @wireup.injectable
+    def make_nothing() -> None:
+        return None
+
+    with pytest.raises(FactoryReturnTypeIsEmptyError):
+        wireup.create_sync_container(injectables=[make_nothing])

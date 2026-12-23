@@ -26,7 +26,7 @@ class InjectableType:
         raise WireupError(msg)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class TemplatedString:
     """Wrapper for strings which contain values that must be interpolated by the configuration store.
 
@@ -34,19 +34,16 @@ class TemplatedString:
     Strings in Inject(expr="") calls are automatically wrapped.
     """
 
-    __slots__ = ("value",)
-
     value: str
 
 
 ConfigurationReference = str | TemplatedString
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class ConfigInjectionRequest(InjectableType):
     """Flag to indicates to the registry that this argument is a configuration value."""
 
-    __slots__ = ("config_key",)
     config_key: ConfigurationReference
 
 
@@ -58,15 +55,13 @@ def get_container_object_id(klass: type[Any], qualifier: Qualifier | None) -> Co
     return klass if qualifier is None else (klass, qualifier)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class InjectableQualifier(InjectableType):
     """Hint the container registry which dependency to load when there are multiple ones registered with the same type.
 
     Use in case of interfaces where there are multiple dependencies that inherit it, but the type of the parameter
     is that of the base class acting as an interface.
     """
-
-    __slots__ = ("qualifier",)
 
     qualifier: Qualifier | None
 
@@ -81,41 +76,21 @@ class EmptyContainerInjectionRequest(InjectableType):
 InjectableLifetime = Literal["singleton", "scoped", "transient"]
 
 
+@dataclass(frozen=True, slots=True)
 class AnnotatedParameter:
     """Represent an annotated dependency parameter."""
 
-    __slots__ = ("annotation", "has_default_value", "is_parameter", "klass", "qualifier_value")
+    klass: type[Any]
+    annotation: InjectableType | None = None
+    has_default_value: bool = False
 
-    def __init__(
-        self, klass: type[Any], annotation: InjectableType | None = None, *, has_default_value: bool = False
-    ) -> None:
-        """Create a new AnnotatedParameter.
+    @property
+    def qualifier_value(self) -> Qualifier | None:
+        return self.annotation.qualifier if isinstance(self.annotation, InjectableQualifier) else None
 
-        If the annotation is a ContainerProxyQualifier, `qualifier_value` will be set to its value.
-
-        :param klass: The type of the dependency
-        :param annotation: Any annotation passed along. Such as Inject(config=...) calls
-        """
-        self.klass = klass
-        self.annotation = annotation
-        self.qualifier_value = self.annotation.qualifier if isinstance(self.annotation, InjectableQualifier) else None
-        self.is_parameter = isinstance(self.annotation, ConfigInjectionRequest)
-        self.has_default_value = has_default_value
-
-    def __eq__(self, other: object) -> bool:
-        """Check if two things are equal."""
-        return (
-            isinstance(other, AnnotatedParameter)
-            and self.klass == other.klass
-            and self.annotation == other.annotation
-            and self.qualifier_value == other.qualifier_value
-            and self.is_parameter == other.is_parameter
-            and self.has_default_value == other.has_default_value
-        )
-
-    def __hash__(self) -> int:
-        """Hash things."""
-        return hash((self.klass, self.annotation, self.qualifier_value, self.is_parameter, self.has_default_value))
+    @property
+    def is_parameter(self) -> bool:
+        return isinstance(self.annotation, ConfigInjectionRequest)
 
 
 @dataclass(frozen=True, eq=True)

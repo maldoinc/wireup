@@ -312,6 +312,52 @@ def test_services_from_multiple_bases_are_injected():
     assert foo_another.foo == "bar_multiple_bases"
 
 
+def test_impl_with_diamond_interface_hierarchy_is_registered_for_every_interface():
+    @abstract
+    class Root: ...
+
+    @abstract
+    class Left(Root): ...
+
+    @abstract
+    class Right(Root): ...
+
+    @injectable
+    class Impl(Left, Right): ...
+
+    container = wireup.create_sync_container(injectables=[Root, Left, Right, Impl])
+    impl = container.get(Impl)
+
+    assert container.get(Root) is impl
+    assert container.get(Left) is impl
+    assert container.get(Right) is impl
+
+
+def test_diamond_interface_hierarchy_still_detects_qualifier_conflicts():
+    @abstract
+    class Root: ...
+
+    @abstract
+    class Left(Root): ...
+
+    @abstract
+    class Right(Root): ...
+
+    @injectable
+    class Impl(Left, Right): ...
+
+    @injectable
+    class Other(Root): ...
+
+    with pytest.raises(
+        DuplicateQualifierForInterfaceError,
+        match=re.escape(
+            f"Cannot register implementation class {Other!r} for {Root} as it already exists",
+        ),
+    ):
+        wireup.create_sync_container(injectables=[Root, Left, Right, Impl, Other])
+
+
 def test_inject_qualifier_on_unknown_type():
     with pytest.raises(
         UnknownServiceRequestedError,
@@ -448,3 +494,84 @@ def test_container_injectable_depends_on_container_task_scheduler() -> None:
         return greeter.greet(name)
 
     assert container.get(TaskScheduler).schedule(greet, name="Wireup") == "Hello Wireup"
+
+
+@injectable
+class _FallbackInjectService:
+    pass
+
+
+def test_inject_empty_config_param_and_expr() -> None:
+    container = wireup.create_sync_container(
+        injectables=[_FallbackInjectService],
+        config={"": "empty_val", "k": "v"},
+    )
+
+    @wireup.inject_from_container(container)
+    def target(
+        empty_expr: Annotated[str, Inject(expr="")],
+        empty_config: Annotated[str, Inject(config="")],
+        expr_val: Annotated[str, Inject(expr="${k}")],
+        cfg_val: Annotated[str, Inject(config="k")],
+        service: Annotated[_FallbackInjectService, Inject()],
+    ) -> tuple[str, str, str, str, bool]:
+        return empty_expr, empty_config, expr_val, cfg_val, isinstance(service, _FallbackInjectService)
+
+    assert target() == ("", "empty_val", "v", "v", True)
+
+    with pytest.warns(
+        FutureWarning,
+        match='Parameters have been renamed to Config\\. Use `Inject\\(config=""\\)` instead\\.',
+    ):
+
+        @wireup.inject_from_container(container)
+        def legacy_param(val: Annotated[str, Inject(param="")]) -> str:
+            return val
+
+    assert legacy_param() == "empty_val"
+
+    empty_container = wireup.create_sync_container()
+    with pytest.raises(
+        ValueError,
+        match=re.escape("Provided config key format is invalid: ''"),
+    ):
+
+        @wireup.inject_from_container(empty_container)
+        def missing_empty_config(_val: Annotated[str, Inject(config="")]) -> None:
+            pass
+
+
+@pytest.mark.parametrize("qualifier", [0, "", False], ids=["zero", "empty", "false"])
+def test_unknown_service_error_preserves_falsy_qualifier(qualifier: object) -> None:
+    container = wireup.create_sync_container()
+
+    with pytest.raises(
+        UnknownServiceRequestedError,
+        match=re.escape(f"Cannot create unknown injectable {str!r} with qualifier '{qualifier}'."),
+    ):
+        container.get(str, qualifier=qualifier)  # type: ignore[arg-type]
+
+
+@pytest.mark.filterwarnings("ignore:Deprecated:FutureWarning")
+def test_mixed_abstract_and_as_type_registration_is_order_independent() -> None:
+    @abstract
+    class Interface:
+        pass
+
+    @injectable(as_type=Interface)
+    class ViaAsType(Interface):
+        pass
+
+    @injectable
+    class ViaDiscovery(Interface):
+        pass
+
+    for injectables in (
+        [Interface, ViaAsType, ViaDiscovery],
+        [Interface, ViaDiscovery, ViaAsType],
+    ):
+        with pytest.raises(
+            DuplicateServiceRegistrationError,
+            match=re.escape(f"Cannot register type {Interface!r} as it already exists."),
+        ):
+            wireup.create_sync_container(injectables=injectables)

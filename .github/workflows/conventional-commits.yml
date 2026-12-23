@@ -1,0 +1,28 @@
+name: Conventional commits
+
+on:
+  pull_request:
+    branches: ["master"]
+    types: [opened, edited, reopened, synchronize]
+  push:
+    branches: ["master"]
+
+permissions:
+  contents: read
+
+jobs:
+  conventional-commits:
+    name: Validate conventional commits
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Validate PR title
+        if: github.event_name == 'pull_request'
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: printf '%s\n' "$PR_TITLE" | bash scripts/check-commit-message.sh
+      - name: Validate commit message
+        if: github.event_name == 'push'
+        run: git log -1 --format=%s | bash scripts/check-commit-message.sh

@@ -91,9 +91,6 @@ class WireupConfig(AppConfig):
 
     name = "wireup"
 
-    def __init__(self, app_name: str, app_module: Any) -> None:
-        super().__init__(app_name, app_module)
-
     def ready(self) -> None:
         integration_settings: WireupSettings = settings.WIREUP
 

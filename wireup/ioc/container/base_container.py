@@ -136,9 +136,6 @@ class BaseContainer:
         if klass is None:
             return None
 
-        if klass is None:
-            return None
-
         try:
             optional_klass = klass | None  # type: ignore[operator]
         except TypeError:

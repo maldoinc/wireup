@@ -26,6 +26,26 @@ if TYPE_CHECKING:
 _UNSET = object()
 
 
+@overload
+def Inject(*, config: str) -> InjectableType: ...
+
+
+@overload
+def Inject(*, param: str) -> InjectableType: ...
+
+
+@overload
+def Inject(*, expr: str) -> InjectableType: ...
+
+
+@overload
+def Inject(*, qualifier: Qualifier | None) -> InjectableType: ...
+
+
+@overload
+def Inject() -> InjectableType: ...
+
+
 def Inject(  # noqa: N802
     *,
     config: str | None = None,
@@ -51,13 +71,13 @@ def Inject(  # noqa: N802
     :param qualifier: The qualifier to use when injecting a type that has multiple implementations.
     """
     res: InjectableType
-    if config:
+    if config is not None:
         res = ConfigInjectionRequest(config)
-    elif param:
+    elif param is not None:
         msg = f'Parameters have been renamed to Config. Use `Inject(config="{param}")` instead.'
         warnings.warn(msg, FutureWarning, stacklevel=2)
         res = ConfigInjectionRequest(param)
-    elif expr:
+    elif expr is not None:
         res = ConfigInjectionRequest(TemplatedString(expr))
     elif qualifier is not _UNSET:
         res = InjectableQualifier(qualifier)

@@ -4,9 +4,12 @@ ifdef GITHUB_ACTIONS
 RUFF_ARGS := --output-format github
 endif
 
+DOCS_CODE_LINE_LEN=82
+
 install:
 	pip install uv
 	uv sync --group dev
+	uv run prek install --prepare-hooks
 
 lint: check-fmt check-ruff check-mypy check-docs
 
@@ -22,7 +25,7 @@ check-mypy:
 	uv run mypy test/typing_tests.py --strict
 
 check-docs:
-	uv run ruff format docs --line-length 80 --exclude docs/pages/class --check
+	uv run ruff format docs --line-length $(DOCS_CODE_LINE_LEN) --exclude docs/pages/class --check
 
 test:
 	uv run pytest test/unit
@@ -65,7 +68,7 @@ fix: format
 	uv run ruff check wireup test benchmarks --fix
 
 format-docs:
-	uv run ruff format docs --line-length 80 --exclude docs/pages/class
+	uv run ruff format docs --line-length $(DOCS_CODE_LINE_LEN) --exclude docs/pages/class
 
 build-docs:
 	uv run --python 3.14 zensical build --strict -f docs/zensical.toml
