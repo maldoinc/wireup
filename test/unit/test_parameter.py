@@ -1,7 +1,7 @@
 import re
 
 import pytest
-from wireup.errors import UnknownParameterError
+from wireup.errors import UnknownParameterError, WireupError
 from wireup.ioc.configuration import ConfigStore
 from wireup.ioc.types import TemplatedString
 
@@ -197,3 +197,25 @@ def test_object_property_is_accessed_once_during_dot_traversal() -> None:
 
     assert bag.get("holder.value") == "result"
     assert holder.calls == 1
+
+
+def test_get_templated_string_resolves_placeholders_in_referenced_values():
+    bag = ConfigStore({"host": "example.com", "base_url": "https://${host}"})
+    assert bag.get(TemplatedString("${base_url}/api")) == "https://example.com/api"
+
+
+def test_get_templated_string_resolves_nested_placeholders_repeatedly():
+    bag = ConfigStore({"env": "prod", "host": "db-${env}", "url": "postgres://${host}/${env}"})
+    assert bag.get(TemplatedString("${url}")) == "postgres://db-prod/prod"
+
+
+def test_get_templated_string_raises_on_circular_references():
+    bag = ConfigStore({"a": "${b}", "b": "${a}"})
+    with pytest.raises(WireupError, match="Circular config reference"):
+        bag.get(TemplatedString("${a}"))
+
+
+def test_get_templated_string_raises_on_self_reference():
+    bag = ConfigStore({"a": "${a}"})
+    with pytest.raises(WireupError, match="Circular config reference"):
+        bag.get(TemplatedString("${a}"))
