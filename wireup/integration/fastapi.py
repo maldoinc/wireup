@@ -83,12 +83,17 @@ def _ensure_http_connection_param(route: Any) -> tuple[str, bool]:
     return route.dependant.http_connection_param_name, not has_connection_param_in_signature
 
 
-def _walk_routes(routes: list[BaseRoute]) -> Iterable[Any]:
+def _walk_routes(routes: Iterable[Any]) -> Iterable[Any]:
     for route in routes:
         if isinstance(route, (APIRoute, APIWebSocketRoute)):
             yield route
+        elif hasattr(route, "effective_route_contexts"):
+            # _IncludedRouter (FastAPI >= 0.137.0). Effective contexts are yielded lazily
+            # or eagerly depending on the FastAPI version, so resolve them through this
+            # helper to also cover deferred _APIRouteCandidate entries (FastAPI >= 0.168.5).
+            yield from _walk_routes(route.effective_route_contexts())
         elif hasattr(route, "effective_candidates"):
-            # _IncludedRouter (FastAPI >= 0.137.0)
+            # Older FastAPI >= 0.137.0 variants without effective_route_contexts.
             yield from _walk_routes(route.effective_candidates())
         elif hasattr(route, "dependant") and route.dependant is not None:
             # HTTP _EffectiveRouteContext (FastAPI >= 0.137.0)
