@@ -289,6 +289,17 @@ async def test_container_sync_raises_async_def() -> None:
             assert isinstance(rand_service, RandomService)
 
 
+async def test_container_sync_skips_async_target_without_wireup_parameters() -> None:
+    # Sync container skips async injection targets that have no dependencies to be injected.
+    container = wireup.create_sync_container()
+
+    async def target(manual: str) -> str:
+        return manual
+
+    decorated = inject_from_container(container)(target)
+    assert decorated is target
+
+
 def test_autowire_supports_multiple_containers_does_not_patch_function():
     c1 = wireup.create_sync_container(injectables=[services], config={"env_name": "test"})
     c2 = wireup.create_sync_container(injectables=[services], config={"env_name": "test"})
