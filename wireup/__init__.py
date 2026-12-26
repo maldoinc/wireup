@@ -1,6 +1,6 @@
 from wireup._annotations import Inject, Injected, abstract, injectable, service
 from wireup._decorators import inject_from_container, wrap_with_dependencies
-from wireup._instance import instance
+from wireup._instance import instance, provided_in_scope
 from wireup.ioc.container import (
     create_async_container,
     create_sync_container,
@@ -26,6 +26,7 @@ __all__ = [
     "inject_from_container",
     "injectable",
     "instance",
+    "provided_in_scope",
     "qualified",
     "service",
     "wrap_with_dependencies",

@@ -269,6 +269,7 @@ Wireup keeps the API small, but it is built for larger application graphs.
 | Setup and cleanup | [`yield` from a sync or async factory](https://maldoinc.github.io/wireup/latest/resources/) |
 | Configuration | Both [`Inject(config=...)`](https://maldoinc.github.io/wireup/latest/configuration/) values and injectable settings objects |
 | Register an already-created object | [`wireup.instance(...)`](https://maldoinc.github.io/wireup/latest/injectables/) |
+| Register an already-created scoped instance | [`wireup.provided_in_scope(...)`](https://maldoinc.github.io/wireup/latest/injectables/) |
 | Dynamic function injection and injectable lookup | Inject the [root or active scoped container](https://maldoinc.github.io/wireup/latest/container/#injecting-the-container) |
 | Cross-cutting concerns | [`@wrap_with_dependencies`](https://maldoinc.github.io/wireup/latest/cross_cutting_concerns/) lets reusable decorators declare their own injected dependencies |
 | Interfaces and protocols | [`as_type=...`](https://maldoinc.github.io/wireup/latest/interfaces/) or factory return annotations |
