@@ -8,7 +8,7 @@ import typing
 from inspect import Parameter
 from typing import Any, TypeVar, cast
 
-from wireup.errors import PositionalOnlyParameterError, WireupError
+from wireup.errors import PositionalOnlyParameterError, VariadicParameterError, WireupError
 from wireup.ioc.registry_validation import assert_dependency_exists
 from wireup.ioc.type_analysis import analyze_type
 from wireup.ioc.types import AnnotatedParameter, AnyCallable, CallableType, ConfigInjectionRequest, InjectableType
@@ -246,6 +246,8 @@ def get_inject_annotated_parameters(target: AnyCallable) -> dict[str, AnnotatedP
         ):
             if parameter.kind == inspect.Parameter.POSITIONAL_ONLY:
                 raise PositionalOnlyParameterError(name, target)
+            if parameter.kind in {inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD}:
+                raise VariadicParameterError(name, target)
 
             res[name] = param
     return res
