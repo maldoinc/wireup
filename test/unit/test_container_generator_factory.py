@@ -5,7 +5,14 @@ from typing import NewType
 import pytest
 import wireup
 from typing_extensions import Self
-from wireup import Injected, inject_from_container
+from wireup import (
+    AsyncContainer,
+    Injected,
+    ScopedAsyncContainer,
+    ScopedSyncContainer,
+    SyncContainer,
+    inject_from_container,
+)
 from wireup._annotations import injectable
 from wireup.errors import ContainerCloseError, WireupError
 from wireup.ioc.types import InjectableLifetime
@@ -323,3 +330,203 @@ async def test_async_factory_executes_before_and_after_yield(lifetime: Injectabl
         execution_order.clear()
 
     assert execution_order == ["after_yield"]
+
+
+@pytest.mark.parametrize("lifetime", ["singleton", "scoped", "transient"])
+def test_sync_generator_factory_teardown_order_with_dynamic_dependency(lifetime: InjectableLifetime) -> None:
+    events: list[str] = []
+
+    class Inner: ...
+
+    class Outer: ...
+
+    @injectable(lifetime=lifetime)
+    def inner_factory() -> Iterator[Inner]:
+        events.append("enter_inner")
+        yield Inner()
+        events.append("exit_inner")
+
+    if lifetime == "singleton":
+
+        @injectable(lifetime=lifetime)
+        def outer_factory(container: SyncContainer) -> Iterator[Outer]:
+            container.get(Inner)
+            events.append("enter_outer")
+            yield Outer()
+            events.append("exit_outer")
+
+        container = wireup.create_sync_container(injectables=[inner_factory, outer_factory])
+        container.get(Outer)
+        container.close()
+    else:
+
+        @injectable(lifetime=lifetime)
+        def outer_factory(scope: ScopedSyncContainer) -> Iterator[Outer]:
+            scope.get(Inner)
+            events.append("enter_outer")
+            yield Outer()
+            events.append("exit_outer")
+
+        container = wireup.create_sync_container(injectables=[inner_factory, outer_factory])
+        with container.enter_scope() as scoped:
+            scoped.get(Outer)
+
+    assert events == ["enter_inner", "enter_outer", "exit_outer", "exit_inner"]
+
+
+@pytest.mark.parametrize("lifetime", ["singleton", "scoped", "transient"])
+async def test_async_generator_factory_teardown_order_with_dynamic_dependency(lifetime: InjectableLifetime) -> None:
+    events: list[str] = []
+
+    class Inner: ...
+
+    class Outer: ...
+
+    @injectable(lifetime=lifetime)
+    async def inner_factory() -> AsyncIterator[Inner]:
+        events.append("enter_inner")
+        yield Inner()
+        events.append("exit_inner")
+
+    if lifetime == "singleton":
+
+        @injectable(lifetime=lifetime)
+        async def outer_factory(container: AsyncContainer) -> AsyncIterator[Outer]:
+            await container.get(Inner)
+            events.append("enter_outer")
+            yield Outer()
+            events.append("exit_outer")
+
+        container = wireup.create_async_container(injectables=[inner_factory, outer_factory])
+        await container.get(Outer)
+        await container.close()
+    else:
+
+        @injectable(lifetime=lifetime)
+        async def outer_factory(scope: ScopedAsyncContainer) -> AsyncIterator[Outer]:
+            await scope.get(Inner)
+            events.append("enter_outer")
+            yield Outer()
+            events.append("exit_outer")
+
+        container = wireup.create_async_container(injectables=[inner_factory, outer_factory])
+        async with container.enter_scope() as scoped:
+            await scoped.get(Outer)
+
+    assert events == ["enter_inner", "enter_outer", "exit_outer", "exit_inner"]
+
+
+@pytest.mark.parametrize("lifetime", ["singleton", "scoped", "transient"])
+def test_sync_generator_factory_failure_before_yield_does_not_leak_exit_stack(lifetime: InjectableLifetime) -> None:
+    class Failing: ...
+
+    @injectable(lifetime=lifetime)
+    def failing_factory() -> Iterator[Failing]:
+        raise RuntimeError("setup failed")
+        yield Failing()  # pragma: no cover
+
+    container = wireup.create_sync_container(injectables=[failing_factory])
+
+    if lifetime == "singleton":
+        for _ in range(2):
+            with pytest.raises(RuntimeError, match="setup failed"):
+                container.get(Failing)
+
+        assert container._global_scope_exit_stack == []
+    else:
+        with container.enter_scope() as scoped:
+            for _ in range(2):
+                with pytest.raises(RuntimeError, match="setup failed"):
+                    scoped.get(Failing)
+
+            assert scoped._current_scope_exit_stack == []
+
+
+@pytest.mark.parametrize("lifetime", ["singleton", "scoped", "transient"])
+async def test_async_generator_factory_failure_before_yield_does_not_leak_exit_stack(
+    lifetime: InjectableLifetime,
+) -> None:
+    class Failing: ...
+
+    @injectable(lifetime=lifetime)
+    async def failing_factory() -> AsyncIterator[Failing]:
+        raise RuntimeError("setup failed")
+        yield Failing()  # pragma: no cover
+
+    container = wireup.create_async_container(injectables=[failing_factory])
+
+    if lifetime == "singleton":
+        for _ in range(2):
+            with pytest.raises(RuntimeError, match="setup failed"):
+                await container.get(Failing)
+
+        assert container._global_scope_exit_stack == []
+    else:
+        async with container.enter_scope() as scoped:
+            for _ in range(2):
+                with pytest.raises(RuntimeError, match="setup failed"):
+                    await scoped.get(Failing)
+
+            assert scoped._current_scope_exit_stack == []
+
+
+def test_sync_generator_factory_failure_after_dynamic_dependency_cleans_up_inner() -> None:
+    events: list[str] = []
+
+    class Inner: ...
+
+    class Outer: ...
+
+    @injectable(lifetime="scoped")
+    def inner_factory() -> Iterator[Inner]:
+        events.append("enter_inner")
+        yield Inner()
+        events.append("exit_inner")
+
+    @injectable(lifetime="scoped")
+    def outer_factory(scope: ScopedSyncContainer) -> Iterator[Outer]:
+        scope.get(Inner)
+        raise RuntimeError("setup failed")
+        yield Outer()  # pragma: no cover
+
+    container = wireup.create_sync_container(injectables=[inner_factory, outer_factory])
+
+    with container.enter_scope() as scoped:
+        with pytest.raises(RuntimeError, match="setup failed"):
+            scoped.get(Outer)
+
+        assert scoped._current_scope_exit_stack is not None
+        assert len(scoped._current_scope_exit_stack) == 1
+
+    assert events == ["enter_inner", "exit_inner"]
+
+
+async def test_async_generator_factory_failure_after_dynamic_dependency_cleans_up_inner() -> None:
+    events: list[str] = []
+
+    class Inner: ...
+
+    class Outer: ...
+
+    @injectable(lifetime="scoped")
+    async def inner_factory() -> AsyncIterator[Inner]:
+        events.append("enter_inner")
+        yield Inner()
+        events.append("exit_inner")
+
+    @injectable(lifetime="scoped")
+    async def outer_factory(scope: ScopedAsyncContainer) -> AsyncIterator[Outer]:
+        await scope.get(Inner)
+        raise RuntimeError("setup failed")
+        yield Outer()  # pragma: no cover
+
+    container = wireup.create_async_container(injectables=[inner_factory, outer_factory])
+
+    async with container.enter_scope() as scoped:
+        with pytest.raises(RuntimeError, match="setup failed"):
+            await scoped.get(Outer)
+
+        assert scoped._current_scope_exit_stack is not None
+        assert len(scoped._current_scope_exit_stack) == 1
+
+    assert events == ["enter_inner", "exit_inner"]

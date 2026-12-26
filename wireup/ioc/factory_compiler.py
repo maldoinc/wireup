@@ -170,21 +170,22 @@ class FactoryCompiler:
                     config_dependencies[dep_obj_id_var] = dep_obj_id
                     kwargs += f"{name} = {maybe_await}factories[{dep_obj_id_var}].factory(container), "
 
-            maybe_await = "await " if factory.callable_type == CallableType.COROUTINE_FN else ""
-
-            cg += f"instance = {maybe_await}ORIGINAL_FACTORY({kwargs.strip()})"
-
             if factory.callable_type in GENERATOR_CALLABLE_TYPES:
                 is_async_value = factory.callable_type == CallableType.ASYNC_GENERATOR
-                if lifetime == "singleton":
-                    cg += f"container._global_scope_exit_stack.append((instance, {is_async_value}))"
-                else:
-                    cg += f"container._current_scope_exit_stack.append((instance, {is_async_value}))"
+                cg += f"generator = ORIGINAL_FACTORY({kwargs.strip()})"
 
                 if factory.callable_type == CallableType.GENERATOR:
-                    cg += "instance = next(instance)"
+                    cg += "instance = next(generator)"
                 else:
-                    cg += "instance = await instance.__anext__()"
+                    cg += "instance = await generator.__anext__()"
+
+                if lifetime == "singleton":
+                    cg += f"container._global_scope_exit_stack.append((generator, {is_async_value}))"
+                else:
+                    cg += f"container._current_scope_exit_stack.append((generator, {is_async_value}))"
+            else:
+                maybe_await = "await " if factory.callable_type == CallableType.COROUTINE_FN else ""
+                cg += f"instance = {maybe_await}ORIGINAL_FACTORY({kwargs.strip()})"
 
             if cache_created_instance:
                 cg += "storage[OBJ_ID] = instance"
