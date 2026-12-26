@@ -572,3 +572,66 @@ def test_unknown_config_dependency_with_default_uses_python_default() -> None:
         return value
 
     assert target() == "fallback"
+
+
+def test_unchecked_unknown_dependency_with_default_uses_python_default() -> None:
+    class Missing: ...
+
+    container = wireup.create_sync_container()
+
+    with container.enter_scope() as scope:
+
+        @inject_from_container_unchecked(lambda: scope)
+        def target(missing: Injected[Missing] = "fallback"):  # type: ignore[assignment]
+            return missing
+
+        assert target() == "fallback"
+
+
+def test_unchecked_unknown_config_dependency_with_default_uses_python_default() -> None:
+    container = wireup.create_sync_container()
+
+    with container.enter_scope() as scope:
+
+        @inject_from_container_unchecked(lambda: scope)
+        def target(value: Annotated[str, Inject(config="missing")] = "fallback") -> str:
+            return value
+
+        assert target() == "fallback"
+
+
+async def test_unchecked_unknown_defaults_in_async_target_use_python_defaults() -> None:
+    class Missing: ...
+
+    container = wireup.create_async_container()
+
+    async with container.enter_scope() as scope:
+
+        @inject_from_container_unchecked(lambda: scope)
+        async def target(
+            missing: Injected[Missing] = "fallback",  # type: ignore[assignment]
+            value: Annotated[str, Inject(config="missing")] = "config_fallback",
+        ) -> tuple[object, str]:
+            return missing, value
+
+        assert await target() == ("fallback", "config_fallback")
+
+
+def test_unchecked_known_dependency_and_config_with_defaults_are_injected() -> None:
+    @injectable
+    class Known: ...
+
+    container = wireup.create_sync_container(injectables=[Known], config={"known": "configured"})
+
+    with container.enter_scope() as scope:
+
+        @inject_from_container_unchecked(lambda: scope)
+        def target(
+            known: Injected[Known] = "fallback",  # type: ignore[assignment]
+            config: Annotated[str, Inject(config="known")] = "config_fallback",
+        ) -> tuple[object, str]:
+            return known, config
+
+        result_known, result_config = target()
+        assert isinstance(result_known, Known)
+        assert result_config == "configured"
