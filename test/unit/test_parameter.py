@@ -219,3 +219,8 @@ def test_get_templated_string_raises_on_self_reference():
     bag = ConfigStore({"a": "${a}"})
     with pytest.raises(WireupError, match="Circular config reference"):
         bag.get(TemplatedString("${a}"))
+
+
+def test_get_templated_string_allows_repeated_sibling_references():
+    bag = ConfigStore({"d": "x", "a": "${d}-${d}"})
+    assert bag.get(TemplatedString("${a}")) == "x-x"
