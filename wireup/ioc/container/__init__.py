@@ -4,7 +4,7 @@ import warnings
 from types import ModuleType
 from typing import TYPE_CHECKING, Any, TypeVar
 
-from wireup._annotations import AbstractDeclaration, InjectableDeclaration
+from wireup._annotations import AbstractDeclaration, InjectableDeclaration, get_declaration_or_raise
 from wireup._discovery import discover_wireup_registrations
 from wireup.errors import WireupError
 from wireup.ioc.configuration import ConfigStore
@@ -128,14 +128,6 @@ def _create_container(  # noqa: PLR0913
     return container
 
 
-def _get_declaration(obj: Any) -> AbstractDeclaration | InjectableDeclaration:
-    if not hasattr(obj, "__wireup_registration__"):
-        msg = f"Injectable {obj} is not decorated with @abstract or @injectable."
-        raise WireupError(msg)
-
-    return obj.__wireup_registration__  # type: ignore[no-any-return]
-
-
 def _append_declaration(
     reg: AbstractDeclaration | InjectableDeclaration,
     abstracts: list[AbstractDeclaration],
@@ -159,7 +151,7 @@ def _merge_ordered_injectables(
             abstracts.extend(discovered_abstracts)
             impls.extend(discovered_impls)
         else:
-            _append_declaration(_get_declaration(injectable), abstracts, impls)
+            _append_declaration(get_declaration_or_raise(injectable), abstracts, impls)
 
     return abstracts, impls
 
@@ -173,7 +165,7 @@ def _merge_definitions(
 
     if services:
         for service in services:
-            _append_declaration(_get_declaration(service), abstracts, impls)
+            _append_declaration(get_declaration_or_raise(service), abstracts, impls)
 
     if service_modules:
         discovered_abstracts, discovered_services = discover_wireup_registrations(service_modules)

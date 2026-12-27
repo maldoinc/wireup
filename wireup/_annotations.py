@@ -124,10 +124,23 @@ class AbstractDeclaration:
     obj: Any
 
 
+def find_declaration(obj: Any) -> AbstractDeclaration | InjectableDeclaration | None:
+    decl = getattr(obj, "__wireup_registration__", None)
+    if decl is not None and decl.obj is obj:
+        return decl  # type: ignore[no-any-return]
+    return None
+
+
+def get_declaration_or_raise(obj: Any) -> AbstractDeclaration | InjectableDeclaration:
+    if decl := find_declaration(obj):
+        return decl
+
+    msg = f"Injectable {obj} is not decorated with @abstract or @injectable."
+    raise WireupError(msg)
+
+
 def _register_wireup_declaration(declaration: AbstractDeclaration | InjectableDeclaration) -> None:
-    existing = getattr(declaration.obj, "__wireup_registration__", None)
-    # Inherited or copied metadata belongs to the original provider.
-    if existing is not None and existing.obj is declaration.obj:
+    if find_declaration(declaration.obj) is not None:
         msg = (
             f"Cannot register {stringify_type(declaration.obj)} more than once. "
             "Stacking @injectable or @abstract decorators is not supported. "
