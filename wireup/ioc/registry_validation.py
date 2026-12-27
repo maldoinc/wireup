@@ -119,6 +119,12 @@ def assert_valid_resolution_path(
     if dependency.is_parameter:
         return
 
+    # The walk can reach an injectable before validate_registry has dropped its unknown dependencies with a default,
+    # or reported its unknown required ones. Unknown dependencies are handled when the owning injectable is validated,
+    # so skip them here. Resolving an unknown abstract interface would also fail before reaching that point.
+    if not registry.is_type_with_qualifier_known(dependency.klass, dependency.qualifier_value):
+        return
+
     # Dependencies on an interface resolve to its implementation, so walk the
     # implementation's dependencies too. Skipping interface edges would let a
     # cycle through an interface slip past validation and recurse forever

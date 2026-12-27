@@ -290,6 +290,69 @@ def test_validates_container_skips_unknown_dependency_with_default_on_as_type_re
     assert container.get(Consumer).port.unknown is None  # type: ignore[attr-defined]
 
 
+@wireup.abstract
+class AbstractMissing: ...
+
+
+@wireup.abstract
+class AbstractNotifier: ...
+
+
+@wireup.injectable
+class EmailNotifierWithUnknownDefault(AbstractNotifier):
+    def __init__(self, *, missing: AbstractMissing = None) -> None:  # type: ignore[assignment]
+        self.missing = missing
+
+
+@wireup.injectable
+class EmailNotifierWithRequiredUnknown(AbstractNotifier):
+    def __init__(self, missing: AbstractMissing) -> None:
+        self.missing = missing
+
+
+@wireup.injectable
+class AbstractNotifierConsumer:
+    def __init__(self, notifier: AbstractNotifier) -> None:
+        self.notifier = notifier
+
+
+@pytest.mark.parametrize(
+    "injectables",
+    [
+        [AbstractNotifierConsumer, EmailNotifierWithUnknownDefault, AbstractNotifier, AbstractMissing],
+        [AbstractMissing, AbstractNotifier, EmailNotifierWithUnknownDefault, AbstractNotifierConsumer],
+    ],
+    ids=["consumer_first", "implementation_first"],
+)
+def test_validates_container_skips_unknown_abstract_dependency_with_default_regardless_of_registration_order(
+    injectables: list[type],
+) -> None:
+    container = wireup.create_sync_container(injectables=injectables)
+
+    assert container.get(AbstractNotifierConsumer).notifier.missing is None  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize(
+    "injectables",
+    [
+        [AbstractNotifierConsumer, EmailNotifierWithRequiredUnknown, AbstractNotifier, AbstractMissing],
+        [AbstractMissing, AbstractNotifier, EmailNotifierWithRequiredUnknown, AbstractNotifierConsumer],
+    ],
+    ids=["consumer_first", "implementation_first"],
+)
+def test_validates_container_reports_unknown_abstract_dependency_regardless_of_registration_order(
+    injectables: list[type],
+) -> None:
+    with pytest.raises(
+        WireupError,
+        match=re.escape(
+            f"Parameter 'missing' of {EmailNotifierWithRequiredUnknown!r} "
+            f"has an unknown dependency on {AbstractMissing!r}."
+        ),
+    ):
+        wireup.create_sync_container(injectables=injectables)
+
+
 @pytest.mark.parametrize("consumer_first", [True, False])
 def test_validates_container_reports_unknown_dependency_regardless_of_registration_order(
     *,

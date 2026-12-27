@@ -86,8 +86,7 @@ to bind a concrete class to a Protocol or an Abstract Base Class.
     class InMemoryCache: ...
     ```
 
-    Use `as_type` when you want to register under a different type while keeping the original implementation type for other
-    direct uses.
+    Use `as_type` to register the injectable under the specified target type.
 
 ## Multiple Implementations
 

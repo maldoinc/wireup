@@ -190,6 +190,17 @@ class PositionalOnlyParameterError(WireupError):
         super().__init__(msg)
 
 
+class VariadicParameterError(WireupError):
+    """Raised when Wireup encounters a variadic parameter annotated for injection."""
+
+    def __init__(self, name: str, target: Any) -> None:
+        msg = (
+            f"Cannot inject parameter '{name}' of '{stringify_type(target)}' because it is variadic. "
+            "Wireup cannot inject *args or **kwargs parameters. Remove the Wireup annotation from this parameter."
+        )
+        super().__init__(msg)
+
+
 if sys.version_info >= (3, 11):
 
     class ContainerCloseError(ExceptionGroup, WireupError):  # noqa: F821

@@ -647,7 +647,9 @@ def test_class_based_handlers_work_across_lifespan_restarts() -> None:
             path = getattr(route, "path", None)
             if path == "/cbr/" and hasattr(route, "dependant") and route.dependant and route.dependant.call:
                 count += 1
-            if hasattr(route, "effective_candidates"):
+            if hasattr(route, "effective_route_contexts"):
+                count += _count_cbr_routes(route.effective_route_contexts())
+            elif hasattr(route, "effective_candidates"):
                 count += _count_cbr_routes(route.effective_candidates())
         return count
 

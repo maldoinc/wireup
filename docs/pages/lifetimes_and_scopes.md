@@ -219,8 +219,10 @@ Closing a scope only releases the scoped and transient dependencies created in t
 Dependencies have restrictions on what they can depend on to prevent **Scope Leakage**:
 
 - **Singletons** can only depend on other singletons and config.
-- **Scoped** can depend on singletons, scoped, and config.
+- **Scoped** can depend on any lifetime and config.
 - **Transient** can depend on any lifetime and config.
+
+A transient dependency injected into a scoped dependency is created once for that scoped instance and cleaned up when the scope exits.
 
 ## Concurrent Scope Access
 
