@@ -300,7 +300,7 @@ class AbstractNotifier: ...
 
 @wireup.injectable
 class EmailNotifierWithUnknownDefault(AbstractNotifier):
-    def __init__(self, *, missing: AbstractMissing | None = None) -> None:
+    def __init__(self, *, missing: AbstractMissing = None) -> None:  # type: ignore[assignment]
         self.missing = missing
 
 
