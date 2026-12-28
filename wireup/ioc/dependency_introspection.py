@@ -1,8 +1,8 @@
 import inspect
 import warnings
 
-from wireup.errors import PositionalOnlyParameterError, WireupError
-from wireup.ioc.types import AnnotatedParameter, AnyCallable, EmptyContainerInjectionRequest
+from wireup.errors import PositionalOnlyParameterError, VariadicParameterError, WireupError
+from wireup.ioc.types import AnnotatedParameter, AnyCallable, EmptyContainerInjectionRequest, InjectableType
 from wireup.ioc.util import get_globals, param_get_annotation
 from wireup.util import stringify_type
 
@@ -12,6 +12,9 @@ def injectable_get_dependencies(factory: AnyCallable) -> dict[str, AnnotatedPara
 
     for name, parameter in inspect.signature(factory).parameters.items():
         if parameter.kind in {inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD}:
+            annotated_param = param_get_annotation(parameter, globalns_supplier=lambda: get_globals(factory))
+            if annotated_param and isinstance(annotated_param.annotation, InjectableType):
+                raise VariadicParameterError(name, factory)
             continue
 
         annotated_param = param_get_annotation(parameter, globalns_supplier=lambda: get_globals(factory))

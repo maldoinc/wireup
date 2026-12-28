@@ -1,5 +1,6 @@
 ---
-description: FastAPI dependency injection with Wireup: type-safe DI for routes, WebSockets, request-time injection, class-based handlers, and background tasks.
+description: >-
+  FastAPI dependency injection with Wireup: type-safe DI for routes, WebSockets, request-time injection, class-based handlers, and background tasks.
 ---
 
 # :simple-fastapi:{.color-fastapi} FastAPI Integration
@@ -92,6 +93,15 @@ fastapi dev main.py
 For regular route handlers, missing dependencies and config values fail during setup. For Class-based handlers, they fail during app startup.
 
 See [What Wireup Validates](../../what_wireup_validates.md) for the full rules.
+
+## Lifecycle Management
+
+The integration closes the container when the FastAPI lifespan shuts down. Set `close_on_shutdown=False` when the
+container lifecycle is managed externally or shared with mounted applications:
+
+```python
+wireup.integration.fastapi.setup(container, app, close_on_shutdown=False)
+```
 
 ## Detailed Guides
 

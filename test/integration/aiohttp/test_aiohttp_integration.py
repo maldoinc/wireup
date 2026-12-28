@@ -1,4 +1,4 @@
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
 
 import pytest
 import wireup
@@ -6,6 +6,7 @@ import wireup.integration
 import wireup.integration.aiohttp
 from aiohttp import web
 from aiohttp.test_utils import TestClient
+from wireup._annotations import injectable
 from wireup.integration.aiohttp import get_app_container, get_request_container
 
 from test.integration.aiohttp import handler, routes
@@ -134,3 +135,37 @@ async def test_handler_override(aiohttp_client: Callable[[web.Application], Awai
         res = await client.get("/handler/greet?name=Handler")
         body = await res.json()
         assert body == {"greeting": "Hoi, Handler", "counter": 1}
+
+
+@pytest.mark.parametrize("close_on_shutdown", [True, False])
+async def test_container_cleanup_respects_close_on_shutdown(
+    aiohttp_client: Callable[[web.Application], Awaitable[TestClient]], *, close_on_shutdown: bool
+) -> None:
+    cleanup_done = False
+
+    class Thing: ...
+
+    @injectable
+    def make_thing() -> Iterator[Thing]:
+        yield Thing()
+        nonlocal cleanup_done
+        cleanup_done = True
+
+    async def index(_request: web.Request) -> web.Response:
+        await container.get(Thing)
+        return web.Response(text="ok")
+
+    app = web.Application()
+    app.router.add_get("/", index)
+    container = wireup.create_async_container(injectables=[make_thing])
+    wireup.integration.aiohttp.setup(container, app, close_on_shutdown=close_on_shutdown)
+
+    client = await aiohttp_client(app)
+    res = await client.get("/")
+    assert res.status == 200
+    await client.close()
+
+    assert cleanup_done is close_on_shutdown
+    if not close_on_shutdown:
+        await container.close()
+        assert cleanup_done

@@ -9,16 +9,14 @@ class Codegen:
         self._lines: list[str] = []
         self._indent_level = 0
 
-    def append(self, code: str) -> None:
+    def __iadd__(self, code: str) -> Self:
         indentation = "    " * self._indent_level
         self._lines.append(f"{indentation}{code}")
-
-    def __iadd__(self, code: str) -> Self:
-        self.append(code)
         return self
 
     @contextlib.contextmanager
-    def indent(self) -> Iterator[None]:
+    def block(self, line: str) -> Iterator[None]:
+        self += line
         self._indent_level += 1
         try:
             yield

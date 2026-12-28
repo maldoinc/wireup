@@ -83,6 +83,7 @@ def setup(
     handlers: Iterable[type[_WireupHandler]] | None = None,
     *,
     middleware_mode: bool = True,
+    close_on_shutdown: bool = True,
 ) -> None:
     """Integrate Wireup with AIOHTTP.
 
@@ -95,10 +96,13 @@ def setup(
     :param middleware_mode: If True, adds AIOHTTP middleware that exposes the scoped request container
         via `get_request_container`. Set to False to skip middleware and use context-seeded injection
         in route wrappers for better request-path performance.
+    :param close_on_shutdown: If True, the container is closed when the AIOHTTP application cleans up.
+    Set to False when the container lifecycle is managed externally or shared with mounted applications.
     """
 
     async def _on_cleanup(_app: web.Application) -> None:
-        await container.close()
+        if close_on_shutdown:
+            await container.close()
 
     @web.middleware
     async def _wireup_middleware(

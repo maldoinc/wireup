@@ -26,6 +26,16 @@ class BareSyncContainer(BaseContainer):
 class ScopedSyncContainer(BareSyncContainer):
     __slots__ = ()
 
+    def close(self, exc_val: BaseException | None = None) -> None:
+        """Close the scope and clean up its scoped and transient dependencies.
+
+        :param exc_val: Optional exception being handled. It is thrown into the scope's
+            generator factories so they can perform conditional cleanup. It is not re-raised.
+
+        Once closed, the scope is invalid and must not be used to resolve dependencies.
+        """
+        self.__exit__(None, exc_val, None)
+
     def __enter__(self) -> Self:
         return self
 
@@ -45,17 +55,18 @@ class SyncContainer(BareSyncContainer):
     def enter_scope(self, provided: dict[ContainerObjectIdentifier, Any] | None = None, /) -> ScopedSyncContainer:
         """Enter a new scope.
 
-        The returned scope context manager controls the lifetime of scoped dependencies.
-        It must be used as a context manager: `with container.enter_scope() as scope:`.
+        The returned scope controls the lifetime of scoped dependencies.
+        It can be used as a context manager: `with container.enter_scope() as scope:`,
+        or closed explicitly via `scope.close()`.
 
         Scoped dependencies are created once per scope and shared within that scope.
-        They are discarded when the context manager exits.
+        They are discarded when the scope is closed.
 
         See the documentation for more details:
         https://maldoinc.github.io/wireup/latest/lifetimes_and_scopes/#working-with-scopes
         """
         current_scope_objects = dict(provided) if provided else {}
-        scoped = ScopedSyncContainer(
+        return ScopedSyncContainer(
             registry=self._registry,
             override_manager=self._override_mgr,
             global_scope_objects=self._global_scope_objects,
@@ -66,5 +77,3 @@ class SyncContainer(BareSyncContainer):
             scoped_compiler=self._scoped_compiler,
             concurrent_scoped_access=self._concurrent_scoped_access,
         )
-        current_scope_objects[ScopedSyncContainer] = scoped
-        return scoped

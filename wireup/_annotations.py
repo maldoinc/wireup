@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Annotated, Any, TypeVar, overload
 
 from typing_extensions import ParamSpec
 
+from wireup.errors import WireupError
 from wireup.ioc.types import (
     ConfigInjectionRequest,
     EmptyContainerInjectionRequest,
@@ -25,12 +26,32 @@ if TYPE_CHECKING:
 _UNSET = object()
 
 
+@overload
+def Inject(*, config: str) -> InjectableType: ...
+
+
+@overload
+def Inject(*, param: str) -> InjectableType: ...
+
+
+@overload
+def Inject(*, expr: str) -> InjectableType: ...
+
+
+@overload
+def Inject(*, qualifier: Qualifier | None) -> InjectableType: ...
+
+
+@overload
+def Inject() -> InjectableType: ...
+
+
 def Inject(  # noqa: N802
     *,
     config: str | None = None,
     param: str | None = None,
     expr: str | None = None,
-    qualifier: Qualifier | None | object = _UNSET,
+    qualifier: Qualifier | object | None = _UNSET,
 ) -> InjectableType:
     """Let the Wireup container know how to inject this parameter.
 
@@ -50,13 +71,13 @@ def Inject(  # noqa: N802
     :param qualifier: The qualifier to use when injecting a type that has multiple implementations.
     """
     res: InjectableType
-    if config:
+    if config is not None:
         res = ConfigInjectionRequest(config)
-    elif param:
+    elif param is not None:
         msg = f'Parameters have been renamed to Config. Use `Inject(config="{param}")` instead.'
         warnings.warn(msg, FutureWarning, stacklevel=2)
         res = ConfigInjectionRequest(param)
-    elif expr:
+    elif expr is not None:
         res = ConfigInjectionRequest(TemplatedString(expr))
     elif qualifier is not _UNSET:
         res = InjectableQualifier(qualifier)
@@ -101,6 +122,32 @@ class AbstractDeclaration:
     """Used to denote a registration for a injectable that is abstract."""
 
     obj: Any
+
+
+def find_declaration(obj: Any) -> AbstractDeclaration | InjectableDeclaration | None:
+    decl = getattr(obj, "__wireup_registration__", None)
+    if decl is not None and decl.obj is obj:
+        return decl  # type: ignore[no-any-return]
+    return None
+
+
+def get_declaration_or_raise(obj: Any) -> AbstractDeclaration | InjectableDeclaration:
+    if decl := find_declaration(obj):
+        return decl
+
+    msg = f"Injectable {obj} is not decorated with @abstract or @injectable."
+    raise WireupError(msg)
+
+
+def _register_wireup_declaration(declaration: AbstractDeclaration | InjectableDeclaration) -> None:
+    if find_declaration(declaration.obj) is not None:
+        msg = (
+            f"Cannot register {stringify_type(declaration.obj)} more than once. "
+            "Stacking @injectable or @abstract decorators is not supported. "
+            "Use a separate factory function for additional registrations."
+        )
+        raise WireupError(msg)
+    declaration.obj.__wireup_registration__ = declaration
 
 
 @overload
@@ -148,11 +195,13 @@ def injectable(
 
     # Allow this to be used as a decorator factory or as a decorator directly.
     def _injectable_decorator(decorated_obj: T) -> T:
-        decorated_obj.__wireup_registration__ = InjectableDeclaration(  # type: ignore[attr-defined]
-            obj=decorated_obj,
-            qualifier=qualifier,
-            lifetime=lifetime,
-            as_type=as_type,
+        _register_wireup_declaration(
+            InjectableDeclaration(
+                obj=decorated_obj,
+                qualifier=qualifier,
+                lifetime=lifetime,
+                as_type=as_type,
+            )
         )
         return decorated_obj
 
@@ -206,7 +255,7 @@ def abstract(cls: type[T]) -> type[T]:
     See the documentation for more details:
     https://maldoinc.github.io/wireup/latest/interfaces/
     """
-    cls.__wireup_registration__ = AbstractDeclaration(cls)  # type: ignore[attr-defined]
+    _register_wireup_declaration(AbstractDeclaration(cls))
 
     warnings.warn(
         (

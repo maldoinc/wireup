@@ -3,7 +3,7 @@ import contextlib
 import uuid
 from collections.abc import AsyncIterator, Iterator
 from threading import Barrier, Thread
-from typing import Any
+from typing import Annotated, Any
 from uuid import uuid4
 
 import anyio.to_thread
@@ -12,6 +12,7 @@ import wireup
 import wireup.integration
 import wireup.integration.fastapi
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, WebSocket
+from fastapi.responses import StreamingResponse
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -92,6 +93,24 @@ def test_injects_service(client: TestClient):
     # That would be the case if wireup also "unwraps" and tries
     # to resolve dependencies it doesn't own.
     assert get_lucky_number._called == 1  # type: ignore[reportFunctionMemberAccess]
+
+
+def test_injects_async_generator_endpoint_raises_midstream(app: FastAPI, client: TestClient) -> None:
+    finalized = False
+
+    @app.get("/stream", response_class=StreamingResponse)
+    @wireup.inject_from_container(get_app_container(app))
+    async def stream_endpoint(foo: Annotated[str, wireup.Inject(config="foo")]) -> AsyncIterator[str]:
+        nonlocal finalized
+        try:
+            yield foo
+            raise RuntimeError("stream failed")
+        finally:
+            finalized = True
+
+    with pytest.raises(RuntimeError, match="stream failed"):
+        client.get("/stream")
+    assert finalized
 
 
 @pytest.mark.parametrize("endpoint", ["/scoped", "/scoped-sync", "/scoped/wireup_injected"])
@@ -529,6 +548,35 @@ async def test_closes_container_on_lifespan_close() -> None:
     assert cleanup_done
 
 
+async def test_does_not_close_container_on_lifespan_close_when_disabled() -> None:
+    cleanup_done = False
+
+    class Thing: ...
+
+    @injectable
+    def make_thing() -> Iterator[Thing]:
+        yield Thing()
+        nonlocal cleanup_done
+        cleanup_done = True
+
+    app = FastAPI()
+    container = wireup.create_async_container(injectables=[make_thing])
+
+    @app.get("/")
+    async def _(thing: Injected[Thing]) -> dict[str, Any]:
+        assert isinstance(thing, Thing)
+        return {}
+
+    wireup.integration.fastapi.setup(container, app, close_on_shutdown=False)
+
+    with TestClient(app) as client:
+        client.get("/")
+
+    assert not cleanup_done
+    await container.close()
+    assert cleanup_done
+
+
 async def test_executes_fastapi_lifespan() -> None:
     cleanup_done = False
 
@@ -599,7 +647,9 @@ def test_class_based_handlers_work_across_lifespan_restarts() -> None:
             path = getattr(route, "path", None)
             if path == "/cbr/" and hasattr(route, "dependant") and route.dependant and route.dependant.call:
                 count += 1
-            if hasattr(route, "effective_candidates"):
+            if hasattr(route, "effective_route_contexts"):
+                count += _count_cbr_routes(route.effective_route_contexts())
+            elif hasattr(route, "effective_candidates"):
                 count += _count_cbr_routes(route.effective_candidates())
         return count
 

@@ -11,7 +11,7 @@ def stringify_type(target: type | AnyCallable) -> str:
 
 
 def format_name(klass: type | AnyCallable, qualifier: Qualifier | None) -> str:
-    qualifier_str = f" with qualifier '{qualifier}'" if qualifier else ""
+    qualifier_str = f" with qualifier '{qualifier}'" if qualifier is not None else ""
     return f"{stringify_type(klass)}{qualifier_str}"
 
 

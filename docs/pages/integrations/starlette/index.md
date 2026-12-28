@@ -158,6 +158,12 @@ For more examples, see the
 The integration automatically manages the container lifecycle by hooking into Starlette's lifespan context to ensure the
 container is properly closed and resources are released when the application stops.
 
+Set `close_on_shutdown=False` when the container lifecycle is managed externally or shared with mounted applications:
+
+```python
+wireup.integration.starlette.setup(container, app, close_on_shutdown=False)
+```
+
 ### API Reference
 
 - [starlette_integration](../../class/starlette_integration.md)

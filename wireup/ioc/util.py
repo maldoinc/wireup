@@ -8,7 +8,7 @@ import typing
 from inspect import Parameter
 from typing import Any, TypeVar, cast
 
-from wireup.errors import PositionalOnlyParameterError, WireupError
+from wireup.errors import PositionalOnlyParameterError, VariadicParameterError, WireupError
 from wireup.ioc.registry_validation import assert_dependency_exists
 from wireup.ioc.type_analysis import analyze_type
 from wireup.ioc.types import AnnotatedParameter, AnyCallable, CallableType, ConfigInjectionRequest, InjectableType
@@ -163,18 +163,26 @@ def ensure_is_type(value: type[T] | str, globalns_supplier: Callable[[], dict[st
         # See: https://github.com/pydantic/pydantic/blob/f42171c760d43b9522fde513ae6e209790f7fefb/pydantic/_internal/_typing_extra.py#L485-L512
         return _eval_type_native(forward_ref, globalns=globalns_supplier())  # type:ignore[no-any-return]
     except TypeError as eval_type_error:
-        try:
-            import eval_type_backport  # noqa: PLC0415
-        except ImportError as import_error:
-            msg = (
-                f"Error evaluating type annotation '{value}'. "
-                f"Got: TypeError: {eval_type_error}.\n"
-                "Tip: Try using the eval_type_backport package to resolve stringified types.\n"
-                "See: https://maldoinc.github.io/wireup/latest/future_annotations/"
-            )
-            raise WireupError(msg) from import_error
+        if sys.version_info < (3, 11):
+            try:
+                import eval_type_backport  # noqa: PLC0415
+            except ImportError as import_error:
+                msg = (
+                    f"Error evaluating type annotation '{value}'. "
+                    f"Got: TypeError: {eval_type_error}.\n"
+                    "Tip: Try using the eval_type_backport package to resolve stringified types.\n"
+                    "See: https://maldoinc.github.io/wireup/latest/future_annotations/"
+                )
+                raise WireupError(msg) from import_error
 
-        return eval_type_backport.eval_type_backport(forward_ref, globalns=globalns_supplier(), try_default=False)  # type:ignore[no-any-return]
+            return eval_type_backport.eval_type_backport(  # type:ignore[no-any-return]
+                forward_ref, globalns=globalns_supplier(), try_default=False
+            )
+
+        # Native evaluation supports modern annotation syntax on Python 3.11+.
+        # A TypeError here means an invalid annotation rather than
+        # syntax that eval_type_backport can resolve.
+        raise
 
     except NameError as e:
         msg = (
@@ -238,6 +246,8 @@ def get_inject_annotated_parameters(target: AnyCallable) -> dict[str, AnnotatedP
         ):
             if parameter.kind == inspect.Parameter.POSITIONAL_ONLY:
                 raise PositionalOnlyParameterError(name, target)
+            if parameter.kind in {inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD}:
+                raise VariadicParameterError(name, target)
 
             res[name] = param
     return res
@@ -247,17 +257,22 @@ def get_valid_injection_annotated_parameters(
     container: BaseContainer, target: AnyCallable
 ) -> dict[str, AnnotatedParameter]:
     names_to_inject = get_inject_annotated_parameters(target)
+    valid_names: dict[str, AnnotatedParameter] = {}
 
     for name, parameter in names_to_inject.items():
-        assert_dependency_exists(
-            parameters=container._registry.parameters,
-            is_type_with_qualifier_known=container._registry.is_type_with_qualifier_known,
-            parameter=parameter,
-            target=target,
-            name=name,
-        )
+        try:
+            assert_dependency_exists(container._registry, parameter=parameter, target=target, name=name)
+        except WireupError:
+            # Mirror constructor and factory resolution: an unknown annotation with a
+            # default value falls back to Python's default instead of failing.
+            if parameter.has_default_value:
+                continue
 
-    return names_to_inject
+            raise
+
+        valid_names[name] = parameter
+
+    return valid_names
 
 
 def injection_requires_scope(names_to_inject: dict[str, AnnotatedParameter], container: BaseContainer) -> bool:

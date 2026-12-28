@@ -100,4 +100,4 @@ def maybe_raise_exc(
         exc_val.__traceback__ = exc_tb
 
     if container_close_errors:
-        raise ContainerCloseError(_CONTAINER_CLOSE_ERR, container_close_errors)
+        raise ContainerCloseError(_CONTAINER_CLOSE_ERR, container_close_errors) from exc_val

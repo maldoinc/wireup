@@ -278,7 +278,7 @@ def test_explicit_mapping_registration_takes_precedence_and_warns() -> None:
     def make_custom_mapping() -> Mapping[Hashable, Cache]:
         return mapping
 
-    with pytest.warns(FutureWarning, match=r"Mapping\[Hashable, T\] is reserved for Wireup collection injection"):
+    with pytest.warns(FutureWarning, match=r"Mapping\[.*\] is reserved for Wireup collection injection"):
         container = create_sync_container(injectables=[MemoryCache, make_custom_mapping])
 
     assert container.get(Mapping[Hashable, Cache]) is mapping

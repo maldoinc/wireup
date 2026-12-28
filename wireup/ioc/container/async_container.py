@@ -44,6 +44,9 @@ class BareAsyncContainer(BaseContainer):
 
             return await res if compiled_factory.is_async else res  # type:ignore[no-any-return]
 
+        if (optional_klass := self._optional_compat_klass(klass, qualifier)) is not None:
+            return await self.get(optional_klass, qualifier)
+
         raise UnknownServiceRequestedError(klass, qualifier)
 
     async def close(self) -> None:
@@ -53,6 +56,16 @@ class BareAsyncContainer(BaseContainer):
 
 class ScopedAsyncContainer(BareAsyncContainer):
     __slots__ = ()
+
+    async def close(self, exc_val: BaseException | None = None) -> None:
+        """Close the scope and clean up its scoped and transient dependencies.
+
+        :param exc_val: Optional exception being handled. It is thrown into the scope's
+            generator factories so they can perform conditional cleanup. It is not re-raised.
+
+        Once closed, the scope is invalid and must not be used to resolve dependencies.
+        """
+        await self.__aexit__(exc_val=exc_val)
 
     async def __aenter__(self) -> Self:
         return self
@@ -73,17 +86,18 @@ class AsyncContainer(BareAsyncContainer):
     def enter_scope(self, provided: dict[ContainerObjectIdentifier, Any] | None = None, /) -> ScopedAsyncContainer:
         """Enter a new scope.
 
-        The returned scope context manager controls the lifetime of scoped dependencies.
-        It must be used as an async context manager: `async with container.enter_scope() as scope:`.
+        The returned scope controls the lifetime of scoped dependencies.
+        It can be used as an async context manager: `async with container.enter_scope() as scope:`,
+        or closed explicitly via `await scope.close()`.
 
         Scoped dependencies are created once per scope and shared within that scope.
-        They are discarded when the context manager exits.
+        They are discarded when the scope is closed.
 
         See the documentation for more details:
         https://maldoinc.github.io/wireup/latest/lifetimes_and_scopes/#working-with-scopes
         """
         current_scope_objects = dict(provided) if provided else {}
-        scoped = ScopedAsyncContainer(
+        return ScopedAsyncContainer(
             registry=self._registry,
             override_manager=self._override_mgr,
             global_scope_objects=self._global_scope_objects,
@@ -94,8 +108,6 @@ class AsyncContainer(BareAsyncContainer):
             scoped_compiler=self._scoped_compiler,
             concurrent_scoped_access=self._concurrent_scoped_access,
         )
-        current_scope_objects[ScopedAsyncContainer] = scoped
-        return scoped
 
 
 def async_container_force_sync_scope(
@@ -109,7 +121,7 @@ def async_container_force_sync_scope(
     in an environment that supports both sync and async.
     """
     current_scope_objects = dict(provided) if provided else {}
-    scoped = ScopedSyncContainer(
+    return ScopedSyncContainer(
         registry=container._registry,
         override_manager=container._override_mgr,
         global_scope_objects=container._global_scope_objects,
@@ -120,5 +132,3 @@ def async_container_force_sync_scope(
         scoped_compiler=container._scoped_compiler,
         concurrent_scoped_access=container._concurrent_scoped_access,
     )
-    current_scope_objects[ScopedSyncContainer] = scoped
-    return scoped

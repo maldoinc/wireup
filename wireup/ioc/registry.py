@@ -16,6 +16,7 @@ from wireup.errors import (
     InvalidAsTypeError,
     InvalidRegistrationTypeError,
     UnknownQualifiedServiceRequestedError,
+    WireupError,
 )
 from wireup.ioc.configuration import ConfigStore
 from wireup.ioc.dependency_introspection import injectable_get_dependencies
@@ -51,9 +52,39 @@ class InjectableFactory:
     factory: Callable[..., Any]
     callable_type: CallableType
     is_async: bool
-    is_optional_type: bool
-    raw_type: type
     is_synthetic: bool = False
+
+
+def _with_collection_signature(
+    _factory: Callable[..., Any],
+    klass: Any,
+    qualifiers: list[Qualifier | None],
+) -> Callable[..., Any]:
+    _factory.__signature__ = inspect.Signature(  # type: ignore[attr-defined]
+        parameters=[
+            inspect.Parameter(
+                f"_wireup_item{idx}",
+                kind=inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                annotation=klass if qualifier is None else Annotated[klass, InjectableQualifier(qualifier)],
+            )
+            for idx, qualifier in enumerate(qualifiers)
+        ]
+    )
+    return _factory
+
+
+def _create_sequence_collection_factory(klass: Any, qualifiers: list[Qualifier | None]) -> Callable[..., Any]:
+    def _factory(**kwargs: Any) -> Any:
+        return tuple(kwargs.values())
+
+    return _with_collection_signature(_factory, klass, qualifiers)
+
+
+def _create_mapping_collection_factory(klass: Any, qualifiers: list[Qualifier | None]) -> Callable[..., Any]:
+    def _factory(**kwargs: Any) -> Any:
+        return dict(zip(qualifiers, kwargs.values(), strict=True))
+
+    return _with_collection_signature(_factory, klass, qualifiers)
 
 
 def _function_get_unwrapped_return_type(fn: Callable[..., T]) -> type[T] | None:
@@ -62,7 +93,10 @@ def _function_get_unwrapped_return_type(fn: Callable[..., T]) -> type[T] | None:
 
     if ret := fn.__annotations__.get("return"):
         ret = ensure_is_type(ret, globalns_supplier=lambda: get_globals(fn))
-        if not ret:
+        # Postponed annotations make the return type the string "None". Evaluating it yields
+        # `None`, which _eval_type_native normalizes to `type(None)` on Python 3.13+. Since
+        # `type(None)` is truthy, `not ret` alone would treat it as a real return type.
+        if ret is None or ret is type(None):
             return None
 
         if inspect.isgeneratorfunction(fn) or inspect.isasyncgenfunction(fn):
@@ -132,8 +166,14 @@ class ContainerRegistry:
                 auto_discover_interfaces=impl.as_type is None,
             )
 
-        self._register_sequence_collections()
-        self._register_mapping_collections()
+        self._register_collection(
+            make_key=lambda klass: Sequence[klass],  # type:ignore[valid-type]
+            factory=_create_sequence_collection_factory,
+        )
+        self._register_collection(
+            make_key=lambda klass: Mapping[Hashable, klass],  # type:ignore[valid-type]
+            factory=_create_mapping_collection_factory,
+        )
         validate_registry(self)
         self._update_factories_async_flag()
         if self.on_change:
@@ -179,76 +219,19 @@ class ContainerRegistry:
 
         return "singleton"
 
-    def _create_sequence_collection_factory(self, klass: Any, qualifiers: list[Qualifier | None]) -> Callable[..., Any]:
-        def _factory(**kwargs: Any) -> Any:
-            return tuple(kwargs.values())
-
-        signature_parameters = []
-        for idx, qualifier in enumerate(qualifiers):
-            annotation = klass if qualifier is None else Annotated[klass, InjectableQualifier(qualifier)]
-            signature_parameters.append(
-                inspect.Parameter(
-                    f"_wireup_item{idx}",
-                    kind=inspect.Parameter.POSITIONAL_OR_KEYWORD,
-                    annotation=annotation,
-                )
-            )
-
-        _factory.__signature__ = inspect.Signature(parameters=signature_parameters)  # type: ignore[attr-defined]
-        return _factory
-
-    def _create_mapping_collection_factory(self, klass: Any, qualifiers: list[Qualifier | None]) -> Callable[..., Any]:
-        def _factory(**kwargs: Any) -> Any:
-            return dict(zip(qualifiers, kwargs.values(), strict=False))
-
-        signature_parameters = []
-        for idx, qualifier in enumerate(qualifiers):
-            annotation = klass if qualifier is None else Annotated[klass, InjectableQualifier(qualifier)]
-            signature_parameters.append(
-                inspect.Parameter(
-                    f"_wireup_item{idx}",
-                    kind=inspect.Parameter.POSITIONAL_OR_KEYWORD,
-                    annotation=annotation,
-                )
-            )
-
-        _factory.__signature__ = inspect.Signature(parameters=signature_parameters)  # type: ignore[attr-defined]
-        return _factory
-
-    def _has_user_defined_sequence_key(self, collection_key: Any) -> bool:
+    def _has_user_defined_collection_key(self, collection_key: Any) -> bool:
         existing_factory = self.factories.get(get_container_object_id(collection_key, None))
-        if existing_factory and not existing_factory.is_synthetic:
-            warnings.warn(
-                f"Wireup did not register collection injection for {collection_key!r} "
-                "because the container already has an explicit registration for that key. "
-                "Sequence[T] is reserved for Wireup collection injection. "
-                "Migrate it to a NewType or another distinct collection type.",
-                FutureWarning,
-                stacklevel=4,
-            )
-            return True
+        return existing_factory is not None and not existing_factory.is_synthetic
 
-        return False
-
-    def _has_user_defined_mapping_key(self, collection_key: Any) -> bool:
-        existing_factory = self.factories.get(get_container_object_id(collection_key, None))
-        if existing_factory and not existing_factory.is_synthetic:
-            warnings.warn(
-                f"Wireup did not register collection injection for {collection_key!r} "
-                "because the container already has an explicit registration for that key. "
-                "Mapping[Hashable, T] is reserved for Wireup collection injection. "
-                "Migrate it to a NewType or another distinct collection type.",
-                FutureWarning,
-                stacklevel=4,
-            )
-            return True
-
-        return False
-
-    def _register_sequence_collections(self) -> None:
+    def _register_collection(
+        self,
+        *,
+        make_key: Callable[[Any], Any],
+        factory: Callable[[Any, list[Qualifier | None]], Callable[..., Any]],
+    ) -> None:
         for klass, qualifiers in dict(self.impls).items():
             # Only real registration keys should contribute to collection members.
-            # Synthetic aliases like raw optional-compat or Sequence[T] keys must not participate here.
+            # Synthetic collection keys must not participate here.
             real_qualifiers = [
                 qualifier
                 for qualifier in qualifiers
@@ -258,9 +241,17 @@ class ContainerRegistry:
             if not real_qualifiers:
                 continue
 
-            collection_key = Sequence[klass]  # type:ignore[valid-type]
+            collection_key = make_key(klass)
 
-            if self._has_user_defined_sequence_key(collection_key):
+            if self._has_user_defined_collection_key(collection_key):
+                warnings.warn(
+                    f"Wireup did not register collection injection for {collection_key!r} "
+                    "because the container already has an explicit registration for that key. "
+                    f"{collection_key!r} is reserved for Wireup collection injection. "
+                    "Migrate it to a NewType or another distinct collection type.",
+                    FutureWarning,
+                    stacklevel=3,
+                )
                 continue
 
             existing_factory = self.factories.get(get_container_object_id(collection_key, None))
@@ -269,57 +260,30 @@ class ContainerRegistry:
 
             self._register(
                 klass=collection_key,
-                factory_fn=self._create_sequence_collection_factory(klass, real_qualifiers),
-                lifetime=self._get_collection_lifetime([self.get_lifetime(klass, qual) for qual in real_qualifiers]),
-                auto_discover_interfaces=False,
-                is_synthetic_factory=True,
-            )
-
-    def _register_mapping_collections(self) -> None:
-        for klass, qualifiers in dict(self.impls).items():
-            # Only real registration keys should contribute to collection members.
-            # Synthetic aliases like raw optional-compat or Mapping[Hashable, T] keys must not participate here.
-            real_qualifiers = [
-                qualifier
-                for qualifier in qualifiers
-                if not self.factories[get_container_object_id(klass, qualifier)].is_synthetic
-            ]
-
-            if not real_qualifiers:
-                continue
-
-            collection_key = Mapping[Hashable, klass]  # type:ignore[valid-type]
-
-            if self._has_user_defined_mapping_key(collection_key):
-                continue
-
-            existing_factory = self.factories.get(get_container_object_id(collection_key, None))
-            if existing_factory and existing_factory.is_synthetic:
-                continue
-
-            self._register(
-                klass=collection_key,
-                factory_fn=self._create_mapping_collection_factory(klass, real_qualifiers),
+                factory_fn=factory(klass, real_qualifiers),
                 lifetime=self._get_collection_lifetime([self.get_lifetime(klass, qual) for qual in real_qualifiers]),
                 auto_discover_interfaces=False,
                 is_synthetic_factory=True,
             )
 
     def _update_factories_async_flag(self) -> None:
+        # Remember the outcome per object: dependencies shared by many injectables would otherwise be walked
+        # once per path leading to them, which grows exponentially with the depth of the graph.
+        # validate_registry has already rejected cycles, so every walk ends.
+        known: dict[ContainerObjectIdentifier, bool] = {}
+
         def _is_dependency_async(impl: type, qualifier: Qualifier | None) -> bool:
-            factory = self.factories[get_container_object_id(self.get_implementation(impl, qualifier), qualifier)]
+            object_id = get_container_object_id(self.get_implementation(impl, qualifier), qualifier)
+            if object_id in known:
+                return known[object_id]
 
-            if factory.is_async:
-                return True
-
-            for dep in self.dependencies[factory.factory].values():
-                if dep.is_parameter:
-                    continue
-
-                if _is_dependency_async(dep.klass, dep.qualifier_value):
-                    return True
-
-            return False
+            factory = self.factories[object_id]
+            known[object_id] = factory.is_async or any(
+                _is_dependency_async(dep.klass, dep.qualifier_value)
+                for dep in self.dependencies[factory.factory].values()
+                if not dep.is_parameter
+            )
+            return known[object_id]
 
         for impl, qualifiers in self.impls.items():
             for qualifier in qualifiers:
@@ -327,7 +291,7 @@ class ContainerRegistry:
 
                 factory.is_async = _is_dependency_async(impl, qualifier)
 
-    def _register(  # noqa: PLR0913
+    def _register(  # noqa: C901, PLR0913
         self,
         klass: type[Any],
         factory_fn: Callable[..., Any],
@@ -337,6 +301,13 @@ class ContainerRegistry:
         auto_discover_interfaces: bool,
         is_synthetic_factory: bool = False,
     ) -> None:
+        if lifetime not in {"singleton", "scoped", "transient"}:
+            msg = (
+                f"Invalid lifetime {lifetime!r} for {stringify_type(factory_fn)}. "
+                "Supported lifetimes are 'singleton', 'scoped', and 'transient'."
+            )
+            raise WireupError(msg)
+
         type_analysis = analyze_type(klass)
         klass = type_analysis.normalized_type
 
@@ -351,17 +322,28 @@ class ContainerRegistry:
 
             raise DuplicateServiceRegistrationError(klass, qualifier=qualifier)
 
-        def discover_interfaces(bases: tuple[type, ...]) -> None:
+        def discover_interfaces(bases: tuple[type, ...], visited: set[type]) -> None:
             for base in bases:
-                if base and self.is_interface_known(base):
-                    if qualifier in self.interfaces[base]:
+                if not base or base in visited:
+                    continue
+
+                visited.add(base)
+
+                if self.is_interface_known(base):
+                    existing = self.interfaces[base].get(qualifier)
+                    if existing is not None and existing is not klass:
                         raise DuplicateQualifierForInterfaceError(klass, qualifier)
 
+                    if qualifier in self.impls.get(base, ()):
+                        # The interface key was already registered directly (for example via as_type).
+                        raise DuplicateServiceRegistrationError(base, qualifier)
+
                     self.interfaces[base][qualifier] = klass
-                discover_interfaces(base.__bases__)
+
+                discover_interfaces(base.__bases__, visited)
 
         if auto_discover_interfaces and hasattr(klass, "__bases__"):
-            discover_interfaces(klass.__bases__)
+            discover_interfaces(klass.__bases__, set())
 
         self.dependencies[factory_fn] = injectable_get_dependencies(factory_fn)
         self.lifetime[object_id] = lifetime
@@ -370,47 +352,9 @@ class ContainerRegistry:
             factory=factory_fn,
             callable_type=callable_type,
             is_async=callable_type in ASYNC_CALLABLE_TYPES,
-            is_optional_type=type_analysis.is_optional,
-            raw_type=type_analysis.raw_type,
             is_synthetic=is_synthetic_factory,
         )
         self.impls[klass].append(qualifier)
-
-        if type_analysis.is_optional:
-            # Backwards compatibility: In earlier versions when a factory returned T | None
-            # you could do container.get(T). Alias that type to the normalized T | None factory.
-            # Create a fake factory that warns and returns the original instance.
-            # https://github.com/maldoinc/wireup/commit/00590dc741035a4c7042c5b6fc434ed08e27f5c0
-            def compat_fn(raw_type_instance: Any) -> Any:
-                type_name = type_analysis.raw_type.__name__
-                deprecated_msg = (
-                    f"Deprecated: {stringify_type(type_analysis.raw_type)} was registered as optional "
-                    f"and retrieving it via container.get({type_name}) is deprecated. "
-                    f"Please use container.get({type_name} | None) or container.get(Optional[{type_name}]) instead."
-                )
-
-                warnings.warn(deprecated_msg, DeprecationWarning, stacklevel=4)
-
-                return raw_type_instance
-
-            compat_fn.__signature__ = inspect.Signature(  # type: ignore[attr-defined]
-                parameters=[
-                    inspect.Parameter(
-                        "raw_type_instance",
-                        kind=inspect.Parameter.POSITIONAL_OR_KEYWORD,
-                        annotation=Annotated[klass, InjectableQualifier(qualifier)],
-                    )
-                ],
-            )
-
-            self._register(
-                type_analysis.raw_type,
-                factory_fn=compat_fn,
-                lifetime=lifetime,
-                qualifier=qualifier,
-                auto_discover_interfaces=True,
-                is_synthetic_factory=True,
-            )
 
     def _register_abstract(self, klass: type) -> None:
         self.interfaces[klass] = {}
