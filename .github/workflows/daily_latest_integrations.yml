@@ -18,20 +18,26 @@ jobs:
             tox_env: py313-flask3
             packages: Flask
           - integration: fastapi
-            tox_env: py313-fastapi
+            tox_env: py313-fastapi-latest
             packages: fastapi httpx
           - integration: fastmcp
             tox_env: py313-fastmcp
             packages: fastapi starlette httpx fastmcp
           - integration: starlette
-            tox_env: py313-starlette
+            tox_env: py313-starlette-latest
             packages: starlette httpx
+          - integration: strawberry
+            tox_env: py313-strawberry-django6
+            packages: Django fastapi starlette httpx strawberry-graphql
           - integration: django
             tox_env: py313-django6
             packages: Django djangorestframework django-ninja typing_extensions
           - integration: aiohttp
             tox_env: py313-aiohttp3
             packages: aiohttp pytest-aiohttp
+          - integration: asgi
+            tox_env: py313-asgi
+            packages: starlette httpx
           - integration: celery
             tox_env: py313-celery
             packages: celery
