@@ -770,8 +770,9 @@ def test_async_container_async_generator_target_with_injection(async_container: 
         async def _wireup_generated_wrapper(*args, **kwargs):
             kwargs['s'] = _wireup_singleton_factories[_wireup_obj_s_obj_id].factory(scope)
             kwargs['conf'] = _wireup_config_val_conf
-            async for item in _wireup_target(*args, **kwargs):
-                yield item
+            async with _wireup_aclosing(_wireup_target(*args, **kwargs)) as _wireup_generator:
+                async for item in _wireup_generator:
+                    yield item
     """).strip()
 
     assert code.strip() == expected

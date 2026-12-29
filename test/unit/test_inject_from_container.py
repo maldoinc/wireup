@@ -289,6 +289,17 @@ async def test_container_sync_raises_async_def() -> None:
             assert isinstance(rand_service, RandomService)
 
 
+async def test_container_sync_skips_async_target_without_wireup_parameters() -> None:
+    # Sync container skips async injection targets that have no dependencies to be injected.
+    container = wireup.create_sync_container()
+
+    async def target(manual: str) -> str:
+        return manual
+
+    decorated = inject_from_container(container)(target)
+    assert decorated is target
+
+
 def test_autowire_supports_multiple_containers_does_not_patch_function():
     c1 = wireup.create_sync_container(injectables=[services], config={"env_name": "test"})
     c2 = wireup.create_sync_container(injectables=[services], config={"env_name": "test"})
@@ -446,6 +457,27 @@ async def test_inject_from_container_async_generator() -> None:
         await gen.__anext__()
 
 
+async def test_inject_from_container_async_generator_closes_target_on_early_close() -> None:
+    container = wireup.create_async_container(config={"env_name": "test"})
+    closed = False
+
+    @inject_from_container(container)
+    async def async_generator_target(
+        env_name: Annotated[str, Inject(config="env_name")],
+    ) -> AsyncIterator[str]:
+        nonlocal closed
+        try:
+            yield env_name
+            yield "after_yield"
+        finally:
+            closed = True
+
+    gen = async_generator_target()
+    assert await gen.__anext__() == "test"
+    await gen.aclose()
+    assert closed
+
+
 async def test_async_injects_sync_reuses_async_dependency_in_sync_context() -> None:
     container = wireup.create_async_container(injectables=[make_async_dependency])
 
@@ -518,3 +550,88 @@ def test_mixed_lifetime_injection_optimizes_correctly_scoped_first() -> None:
     s, sc = target()
     assert s is container.get(SingletonService)
     assert isinstance(sc, ScopedService)
+
+
+def test_unknown_annotated_dependency_with_default_uses_python_default() -> None:
+    class Missing: ...
+
+    container = wireup.create_sync_container()
+
+    @inject_from_container(container)
+    def target(missing: Injected[Missing] = "fallback"):  # type: ignore[assignment]
+        return missing
+
+    assert target() == "fallback"
+
+
+def test_unknown_config_dependency_with_default_uses_python_default() -> None:
+    container = wireup.create_sync_container()
+
+    @inject_from_container(container)
+    def target(value: Annotated[str, Inject(config="missing")] = "fallback") -> str:
+        return value
+
+    assert target() == "fallback"
+
+
+def test_unchecked_unknown_dependency_with_default_uses_python_default() -> None:
+    class Missing: ...
+
+    container = wireup.create_sync_container()
+
+    with container.enter_scope() as scope:
+
+        @inject_from_container_unchecked(lambda: scope)
+        def target(missing: Injected[Missing] = "fallback"):  # type: ignore[assignment]
+            return missing
+
+        assert target() == "fallback"
+
+
+def test_unchecked_unknown_config_dependency_with_default_uses_python_default() -> None:
+    container = wireup.create_sync_container()
+
+    with container.enter_scope() as scope:
+
+        @inject_from_container_unchecked(lambda: scope)
+        def target(value: Annotated[str, Inject(config="missing")] = "fallback") -> str:
+            return value
+
+        assert target() == "fallback"
+
+
+async def test_unchecked_unknown_defaults_in_async_target_use_python_defaults() -> None:
+    class Missing: ...
+
+    container = wireup.create_async_container()
+
+    async with container.enter_scope() as scope:
+
+        @inject_from_container_unchecked(lambda: scope)
+        async def target(
+            missing: Injected[Missing] = "fallback",  # type: ignore[assignment]
+            value: Annotated[str, Inject(config="missing")] = "config_fallback",
+        ) -> tuple[object, str]:
+            return missing, value
+
+        assert await target() == ("fallback", "config_fallback")
+
+
+def test_unchecked_known_dependency_and_config_with_defaults_are_injected() -> None:
+    @injectable
+    class Known: ...
+
+    container = wireup.create_sync_container(injectables=[Known], config={"known": "configured"})
+
+    with container.enter_scope() as scope:
+
+        @inject_from_container_unchecked(lambda: scope)
+        def target(
+            known: Injected[Known] = "fallback",  # type: ignore[assignment]
+            config: Annotated[str, Inject(config="known")] = "config_fallback",
+        ) -> tuple[object, str]:
+            return known, config
+
+        result_known, result_config = target()
+        assert isinstance(result_known, Known)
+        assert result_config == "configured"

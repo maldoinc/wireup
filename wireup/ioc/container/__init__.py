@@ -4,7 +4,7 @@ import warnings
 from types import ModuleType
 from typing import TYPE_CHECKING, Any, TypeVar
 
-from wireup._annotations import AbstractDeclaration, InjectableDeclaration
+from wireup._annotations import AbstractDeclaration, InjectableDeclaration, get_declaration_or_raise
 from wireup._discovery import discover_wireup_registrations
 from wireup.errors import WireupError
 from wireup.ioc.configuration import ConfigStore
@@ -79,16 +79,7 @@ def _create_container(  # noqa: PLR0913
             raise WireupError(msg)
 
     if injectables:
-        injectable_definitions: list[Any] = []
-        injectable_modules: list[ModuleType] = []
-
-        for injectable in injectables:
-            if isinstance(injectable, ModuleType):
-                injectable_modules.append(injectable)
-            else:
-                injectable_definitions.append(injectable)
-
-        abstracts, impls = _merge_definitions(injectable_modules, injectable_definitions)
+        abstracts, impls = _merge_ordered_injectables(injectables)
     else:
         abstracts, impls = _merge_definitions(service_modules, services)
 
@@ -137,6 +128,34 @@ def _create_container(  # noqa: PLR0913
     return container
 
 
+def _append_declaration(
+    reg: AbstractDeclaration | InjectableDeclaration,
+    abstracts: list[AbstractDeclaration],
+    impls: list[InjectableDeclaration],
+) -> None:
+    if isinstance(reg, AbstractDeclaration):
+        abstracts.append(reg)
+    else:
+        impls.append(reg)
+
+
+def _merge_ordered_injectables(
+    injectables: Iterable[Any],
+) -> tuple[list[AbstractDeclaration], list[InjectableDeclaration]]:
+    abstracts: list[AbstractDeclaration] = []
+    impls: list[InjectableDeclaration] = []
+
+    for injectable in injectables:
+        if isinstance(injectable, ModuleType):
+            discovered_abstracts, discovered_impls = discover_wireup_registrations([injectable])
+            abstracts.extend(discovered_abstracts)
+            impls.extend(discovered_impls)
+        else:
+            _append_declaration(get_declaration_or_raise(injectable), abstracts, impls)
+
+    return abstracts, impls
+
+
 def _merge_definitions(
     service_modules: Iterable[ModuleType] | None = None,
     services: Iterable[Any] | None = None,
@@ -146,16 +165,7 @@ def _merge_definitions(
 
     if services:
         for service in services:
-            if not hasattr(service, "__wireup_registration__"):
-                msg = f"Injectable {service} is not decorated with @abstract or @injectable."
-                raise WireupError(msg)
-
-            reg: AbstractDeclaration | InjectableDeclaration = service.__wireup_registration__
-
-            if isinstance(reg, AbstractDeclaration):
-                abstracts.append(reg)
-            else:
-                impls.append(reg)
+            _append_declaration(get_declaration_or_raise(service), abstracts, impls)
 
     if service_modules:
         discovered_abstracts, discovered_services = discover_wireup_registrations(service_modules)

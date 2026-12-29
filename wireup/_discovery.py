@@ -6,7 +6,7 @@ from pathlib import Path
 from types import FunctionType, ModuleType
 from typing import TYPE_CHECKING, Any
 
-from wireup._annotations import AbstractDeclaration, InjectableDeclaration
+from wireup._annotations import AbstractDeclaration, InjectableDeclaration, find_declaration
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -18,19 +18,19 @@ def discover_wireup_registrations(
     abstract_registrations: list[AbstractDeclaration] = []
     injectable_registrations: list[InjectableDeclaration] = []
 
-    def _is_valid_wireup_target(obj: Any) -> bool:
-        # Check that the hasattr call is only made on user defined functions and classes.
-        # This is so that it avoids interacting with proxies and things such as flask.g when imported.
-        # "from flask import g" would cause a hasattr call to g outside of app context.
-        return (isinstance(obj, FunctionType) or inspect.isclass(obj)) and hasattr(obj, "__wireup_registration__")
+    def _is_wireup_candidate(obj: Any) -> bool:
+        # Only inspect user defined functions and classes.
+        # This avoids interacting with proxies and things such as flask.g when imported.
+        # "from flask import g" would cause an attribute lookup on g outside of app context.
+        return isinstance(obj, FunctionType) or inspect.isclass(obj)
 
-    all_targets: dict[type, None] = {}
+    all_targets: dict[Any, AbstractDeclaration | InjectableDeclaration] = {}
     for module in injectable_modules:
-        all_targets.update(dict.fromkeys(_find_objects_in_module(module, predicate=_is_valid_wireup_target)))
+        for obj in _find_objects_in_module(module, predicate=_is_wireup_candidate):
+            if declaration := find_declaration(obj):
+                all_targets[obj] = declaration
 
-    for cls in all_targets:
-        reg = getattr(cls, "__wireup_registration__", None)
-
+    for reg in all_targets.values():
         if isinstance(reg, InjectableDeclaration):
             injectable_registrations.append(reg)
         elif isinstance(reg, AbstractDeclaration):

@@ -174,9 +174,6 @@ def inject_from_container(
     """
 
     def _decorator(target: Callable[P, R]) -> Callable[..., R]:
-        if isinstance(container, SyncContainer):
-            _ensure_sync_container_target_is_sync(target)
-
         return inject_from_container_util(
             target=target,
             names_to_inject=get_valid_injection_annotated_parameters(container, target),
@@ -205,6 +202,9 @@ def inject_from_container_util(  # noqa: PLR0913
     if not names_to_inject:
         return target
 
+    if isinstance(container, SyncContainer):
+        _ensure_sync_container_target_is_sync(target)
+
     res = compile_injection_wrapper(
         target=target,
         names_to_inject=names_to_inject,
@@ -212,9 +212,7 @@ def inject_from_container_util(  # noqa: PLR0913
         scoped_container_supplier=scoped_container_supplier,
         context_creator=context_creator,
     )
-    wrapped = res
-
     if hide_annotated_names:
-        wireup.ioc.util.hide_annotated_names(wrapped)
+        wireup.ioc.util.hide_annotated_names(res)
 
-    return wrapped
+    return res

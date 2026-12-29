@@ -8,7 +8,7 @@ import typing
 from inspect import Parameter
 from typing import Any, TypeVar, cast
 
-from wireup.errors import PositionalOnlyParameterError, WireupError
+from wireup.errors import PositionalOnlyParameterError, VariadicParameterError, WireupError
 from wireup.ioc.registry_validation import assert_dependency_exists
 from wireup.ioc.type_analysis import analyze_type
 from wireup.ioc.types import AnnotatedParameter, AnyCallable, CallableType, ConfigInjectionRequest, InjectableType
@@ -246,6 +246,8 @@ def get_inject_annotated_parameters(target: AnyCallable) -> dict[str, AnnotatedP
         ):
             if parameter.kind == inspect.Parameter.POSITIONAL_ONLY:
                 raise PositionalOnlyParameterError(name, target)
+            if parameter.kind in {inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD}:
+                raise VariadicParameterError(name, target)
 
             res[name] = param
     return res
@@ -255,17 +257,22 @@ def get_valid_injection_annotated_parameters(
     container: BaseContainer, target: AnyCallable
 ) -> dict[str, AnnotatedParameter]:
     names_to_inject = get_inject_annotated_parameters(target)
+    valid_names: dict[str, AnnotatedParameter] = {}
 
     for name, parameter in names_to_inject.items():
-        assert_dependency_exists(
-            parameters=container._registry.parameters,
-            is_type_with_qualifier_known=container._registry.is_type_with_qualifier_known,
-            parameter=parameter,
-            target=target,
-            name=name,
-        )
+        try:
+            assert_dependency_exists(container._registry, parameter=parameter, target=target, name=name)
+        except WireupError:
+            # Mirror constructor and factory resolution: an unknown annotation with a
+            # default value falls back to Python's default instead of failing.
+            if parameter.has_default_value:
+                continue
 
-    return names_to_inject
+            raise
+
+        valid_names[name] = parameter
+
+    return valid_names
 
 
 def injection_requires_scope(names_to_inject: dict[str, AnnotatedParameter], container: BaseContainer) -> bool:

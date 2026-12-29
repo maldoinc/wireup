@@ -114,9 +114,7 @@ request_container: ScopedAsyncContainer = get_request_container()
 behavior:
 
 ```python
-wireup.integration.aiohttp.setup(
-    container, app, middleware_mode=True
-)  # default
+wireup.integration.aiohttp.setup(container, app, middleware_mode=True)  # default
 ```
 
 This mode adds AIOHTTP middleware so the request-scoped container is available everywhere in request lifecycle code (for
@@ -163,6 +161,12 @@ for more examples.
 
 The integration automatically manages the container lifecycle. It hooks into AIOHTTP's `on_cleanup` signal to ensure the
 container is properly closed and resources are released when the application stops.
+
+Set `close_on_shutdown=False` when the container lifecycle is managed externally or shared with other applications:
+
+```python
+wireup.integration.aiohttp.setup(container, app, close_on_shutdown=False)
+```
 
 ### Routes and type checker
 

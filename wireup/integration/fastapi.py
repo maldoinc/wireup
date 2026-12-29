@@ -83,12 +83,17 @@ def _ensure_http_connection_param(route: Any) -> tuple[str, bool]:
     return route.dependant.http_connection_param_name, not has_connection_param_in_signature
 
 
-def _walk_routes(routes: list[BaseRoute]) -> Iterable[Any]:
+def _walk_routes(routes: Iterable[Any]) -> Iterable[Any]:
     for route in routes:
         if isinstance(route, (APIRoute, APIWebSocketRoute)):
             yield route
+        elif hasattr(route, "effective_route_contexts"):
+            # _IncludedRouter (FastAPI >= 0.137.0). Effective contexts are yielded lazily
+            # or eagerly depending on the FastAPI version, so resolve them through this
+            # helper to also cover deferred _APIRouteCandidate entries (FastAPI >= 0.168.5).
+            yield from _walk_routes(route.effective_route_contexts())
         elif hasattr(route, "effective_candidates"):
-            # _IncludedRouter (FastAPI >= 0.137.0)
+            # Older FastAPI >= 0.137.0 variants without effective_route_contexts.
             yield from _walk_routes(route.effective_candidates())
         elif hasattr(route, "dependant") and route.dependant is not None:
             # HTTP _EffectiveRouteContext (FastAPI >= 0.137.0)
@@ -170,6 +175,7 @@ def _update_lifespan(
     class_based_routes: Iterable[type[_ClassBasedHandlersProtocol]] | None = None,
     *,
     is_using_asgi_middleware: bool,
+    close_on_shutdown: bool,
 ) -> None:
     old_lifespan = app.router.lifespan_context
     container = get_app_container(app)
@@ -192,7 +198,8 @@ def _update_lifespan(
         async with old_lifespan(app) as state:
             yield state
 
-        await container.close()
+        if close_on_shutdown:
+            await container.close()
 
     app.router.lifespan_context = lifespan
 
@@ -203,12 +210,13 @@ def setup(
     *,
     class_based_handlers: Iterable[type[_ClassBasedHandlersProtocol]] | None = None,
     middleware_mode: bool = False,
+    close_on_shutdown: bool = True,
 ) -> None:
     """Integrate Wireup with FastAPI.
 
     Setup performs the following:
     * Injects dependencies into HTTP and WebSocket routes.
-    * Closes the Wireup container upon app shutdown using the lifespan context.
+    * Closes the Wireup container upon app shutdown using the lifespan context (when `close_on_shutdown=True`).
 
     :param container: An async container created via `wireup.create_async_container`.
     :param app: The FastAPI application to integrate with. Best practice is to call setup after routes are added.
@@ -219,6 +227,8 @@ def setup(
     Warning: Do not include these with fastapi directly.
     :param middleware_mode: If True, the container is exposed in fastapi middleware.
     Note, for this to work correctly, there should be no more middleware added after the call to this function.
+    :param close_on_shutdown: If True, the container is closed when the FastAPI lifespan shuts down.
+    Set to False when the container lifecycle is managed externally or shared with mounted applications.
 
     For more details, visit: https://maldoinc.github.io/wireup/latest/integrations/fastapi/
     """
@@ -230,6 +240,7 @@ def setup(
         app,
         class_based_routes=class_based_handlers,
         is_using_asgi_middleware=middleware_mode,
+        close_on_shutdown=close_on_shutdown,
     )
     # Lifespan always runs an injection pass (including routes added after setup).
     # For non-class-based setups we also inject immediately so existing routes are ready without waiting for startup.

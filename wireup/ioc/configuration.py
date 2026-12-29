@@ -55,10 +55,10 @@ class ConfigStore:
 
             return holder[name]
 
-        if not hasattr(holder, name):
-            raise UnknownParameterError(name, parent_path=".".join(matched_parts[:index]))
-
-        return getattr(holder, name)
+        try:
+            return getattr(holder, name)
+        except AttributeError as e:
+            raise UnknownParameterError(name, parent_path=".".join(matched_parts[:index])) from e
 
     def __interpolate(self, val: str) -> str:
         if val in self.__cache:

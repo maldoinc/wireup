@@ -38,3 +38,10 @@ if __name__ == "__main__":
 ## Important
 
 When mounting `mcp.http_app(...)` under Starlette/FastAPI, pass `lifespan=mcp_app.lifespan` to the parent app.
+
+The Starlette application created by `mcp.http_app(...)` closes the container when its lifespan shuts down. Set
+`close_on_shutdown=False` when the container lifecycle is managed externally or shared with mounted applications:
+
+```python
+wireup.integration.fastmcp.setup(container, mcp, close_on_shutdown=False)
+```

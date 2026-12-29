@@ -94,6 +94,15 @@ For regular route handlers, missing dependencies and config values fail during s
 
 See [What Wireup Validates](../../what_wireup_validates.md) for the full rules.
 
+## Lifecycle Management
+
+The integration closes the container when the FastAPI lifespan shuts down. Set `close_on_shutdown=False` when the
+container lifecycle is managed externally or shared with mounted applications:
+
+```python
+wireup.integration.fastapi.setup(container, app, close_on_shutdown=False)
+```
+
 ## Detailed Guides
 
 - [Inject in Routes](inject_in_routes.md): HTTP/WebSocket handler injection and config value injection in route signatures.

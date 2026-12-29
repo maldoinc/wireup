@@ -367,6 +367,27 @@ async def test_raises_on_unknown_override(container: Container):
             pass
 
 
+def test_unknown_override_does_not_remove_outer_overrides() -> None:
+    @wireup.injectable
+    class Bar:
+        pass
+
+    container = wireup.create_sync_container(injectables=[Foo, FooImpl, Bar])
+    outer_foo = MagicMock()
+    outer_bar = MagicMock()
+
+    with container.override({Foo: outer_foo, Bar: outer_bar}):
+        with pytest.raises(UnknownOverrideRequestedError):
+            with container.override({Foo: MagicMock(), unittest.TestCase: MagicMock(), Bar: MagicMock()}):
+                pass
+
+        assert container.get(Foo) is outer_foo
+        assert container.get(Bar) is outer_bar
+
+    assert container.get(Foo).get_foo() == "foo"
+    assert type(container.get(Bar)) is Bar
+
+
 def test_typing_sequence_override_raises_helpful_error() -> None:
     class Cache(Protocol):
         def source(self) -> str: ...
@@ -785,3 +806,15 @@ def test_override_restores_singleton_rebound_factory_sync_with_qualifier():
 
     assert container.get(QualifiedSingleton, qualifier=0) is original_instance
     assert container._compiler.factories[obj_id].factory is rebound_factory
+
+
+@pytest.mark.parametrize("qualifier", [0, "", False], ids=["zero", "empty", "false"])
+def test_override_unknown_error_preserves_falsy_qualifier(qualifier: object) -> None:
+    container = wireup.create_sync_container(injectables=[Foo, FooImpl])
+
+    with pytest.raises(
+        UnknownOverrideRequestedError,
+        match=re.escape(f"Cannot override unknown {unittest.TestCase!r} with qualifier '{qualifier}'."),
+    ):
+        with container.override({qualified(unittest.TestCase, qualifier): MagicMock()}):  # type: ignore[arg-type]
+            pass

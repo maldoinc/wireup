@@ -3,7 +3,7 @@ import re
 from collections.abc import AsyncGenerator, Generator
 
 import pytest
-from wireup.errors import WireupError
+from wireup.errors import ContainerCloseError, WireupError
 from wireup.ioc._exit_stack import async_clean_exit_stack, clean_exit_stack
 
 
@@ -78,6 +78,128 @@ def test_clean_exit_stack_continues_teardown_when_unwinding_base_exception() -> 
 
     assert teardowns == ["second", "first"]
     assert exit_stack == []
+
+
+def test_clean_exit_stack_chains_close_errors_to_unwinding_exception() -> None:
+    original_error = ValueError("body failed")
+    gen_error = RuntimeError("teardown failed")
+
+    def gen() -> Generator[None, None, None]:
+        try:
+            yield
+        finally:
+            raise gen_error
+
+    g = gen()
+    next(g)
+
+    with pytest.raises(ContainerCloseError) as raised:
+        clean_exit_stack([(g, False)], exc_val=original_error)
+
+    assert raised.value.__cause__ is original_error
+    assert raised.value.errors == [gen_error]
+
+
+def test_clean_exit_stack_keeps_handled_exception_as_context() -> None:
+    # close() with no error being unwound can still run inside an `except` block.
+    # The ContainerCloseError must keep the exception being handled as its context:
+    # `raise ... from None` would hide it from the traceback entirely.
+    gen_error = RuntimeError("teardown failed")
+
+    def gen() -> Generator[None, None, None]:
+        try:
+            yield
+        finally:
+            raise gen_error
+
+    g = gen()
+    next(g)
+
+    original_error = ValueError("body failed")
+    with pytest.raises(ContainerCloseError) as raised:
+        try:
+            raise original_error
+        except ValueError:
+            clean_exit_stack([(g, False)])
+
+    assert raised.value.__cause__ is None
+    assert raised.value.__context__ is original_error
+    assert raised.value.__suppress_context__ is False
+    assert raised.value.errors == [gen_error]
+
+
+def test_clean_exit_stack_keeps_propagating_exception_as_context() -> None:
+    # Same when close() runs in a `finally` block while an error propagates:
+    # the ContainerCloseError replaces the original, so its context is the only
+    # place the original failure appears in the traceback.
+    gen_error = RuntimeError("teardown failed")
+
+    def gen() -> Generator[None, None, None]:
+        try:
+            yield
+        finally:
+            raise gen_error
+
+    g = gen()
+    next(g)
+
+    original_error = ValueError("body failed")
+    with pytest.raises(ContainerCloseError) as raised:
+        try:
+            raise original_error
+        finally:
+            clean_exit_stack([(g, False)])
+
+    assert raised.value.__cause__ is None
+    assert raised.value.__context__ is original_error
+    assert raised.value.__suppress_context__ is False
+    assert raised.value.errors == [gen_error]
+
+
+async def test_async_clean_exit_stack_chains_close_errors_to_unwinding_exception() -> None:
+    original_error = ValueError("body failed")
+    gen_error = RuntimeError("teardown failed")
+
+    async def gen() -> AsyncGenerator[None, None]:
+        try:
+            yield
+        finally:
+            raise gen_error
+
+    g = gen()
+    await g.__anext__()
+
+    with pytest.raises(ContainerCloseError) as raised:
+        await async_clean_exit_stack([(g, True)], exc_val=original_error)
+
+    assert raised.value.__cause__ is original_error
+    assert raised.value.errors == [gen_error]
+
+
+async def test_async_clean_exit_stack_keeps_handled_exception_as_context() -> None:
+    # Async counterpart of test_clean_exit_stack_keeps_handled_exception_as_context.
+    gen_error = RuntimeError("teardown failed")
+
+    async def gen() -> AsyncGenerator[None, None]:
+        try:
+            yield
+        finally:
+            raise gen_error
+
+    g = gen()
+    await g.__anext__()
+
+    original_error = ValueError("body failed")
+    with pytest.raises(ContainerCloseError) as raised:
+        try:
+            raise original_error
+        except ValueError:
+            await async_clean_exit_stack([(g, True)])
+
+    assert raised.value.__cause__ is None
+    assert raised.value.__context__ is original_error
+    assert raised.value.__suppress_context__ is False
+    assert raised.value.errors == [gen_error]
 
 
 async def test_async_clean_exit_stack_continues_teardown_on_cancellation() -> None:

@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import functools
+from contextlib import aclosing
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from wireup.codegen import Codegen
+from wireup.errors import UnknownParameterError
 from wireup.ioc.container.async_container import BareAsyncContainer, async_container_force_sync_scope
 from wireup.ioc.types import AnnotatedParameter, ConfigInjectionRequest
 
@@ -40,11 +42,12 @@ def compile_injection_wrapper(
         "_wireup_container": container,
         "_wireup_scoped_container_supplier": scoped_container_supplier,
         "_wireup_async_container_force_sync_scope": async_container_force_sync_scope,
+        "_wireup_aclosing": aclosing,
+        "_wireup_UnknownParameterError": UnknownParameterError,
     }
 
     gen = Codegen()
-    gen += f"{'async ' if target_is_async else ''}def {func_name}(*args, **kwargs):"
-    with gen.indent():
+    with gen.block(f"{'async ' if target_is_async else ''}def {func_name}(*args, **kwargs):"):
         generate_injection_body(
             gen,
             names_to_inject,
@@ -94,8 +97,7 @@ def generate_injection_body(  # noqa: PLR0913, PLR0917
         else:
             scope_manager = f"_wireup_container.enter_scope({created_context})"
 
-        gen += f"{'async ' if is_async else ''}with {scope_manager} as scope:"
-        with gen.indent():
+        with gen.block(f"{'async ' if is_async else ''}with {scope_manager} as scope:"):
             _generate_injection(gen, names_to_inject, target_type, container, namespace)
         return
 
@@ -119,7 +121,7 @@ def _build_context_argument(
     return "{" + ", ".join(created_context_items) + "}"
 
 
-def _generate_injection(  # noqa: C901, PLR0912
+def _generate_injection(  # noqa: C901, PLR0912, PLR0915
     gen: Codegen,
     names_to_inject: dict[str, AnnotatedParameter],
     target_type: CallableType,
@@ -143,7 +145,14 @@ def _generate_injection(  # noqa: C901, PLR0912
                 gen += f"kwargs['{name}'] = {ns_config_val}"
             else:
                 namespace[f"_wireup_config_key_{name}"] = param.annotation.config_key
-                gen += f"kwargs['{name}'] = scope.config.get(_wireup_config_key_{name})"
+                assignment = f"kwargs['{name}'] = scope.config.get(_wireup_config_key_{name})"
+                if param.has_default_value:
+                    with gen.block("try:"):
+                        gen += assignment
+                    with gen.block("except _wireup_UnknownParameterError:"):
+                        gen += "pass"
+                else:
+                    gen += assignment
         else:
             ns_klass_var = f"_wireup_obj_{name}_klass"
             namespace[ns_klass_var] = param.klass
@@ -176,13 +185,21 @@ def _generate_injection(  # noqa: C901, PLR0912
                     continue
 
             if is_target_async:
-                gen += f"kwargs['{name}'] = await scope.get({args_str})"
+                assignment = f"kwargs['{name}'] = await scope.get({args_str})"
             else:
-                gen += f"kwargs['{name}'] = scope._synchronous_get({args_str})"
+                assignment = f"kwargs['{name}'] = scope._synchronous_get({args_str})"
+
+            if container is None and param.has_default_value:
+                with gen.block(f"if scope.has({args_str}):"):
+                    gen += assignment
+            else:
+                gen += assignment
 
     if target_type == CallableType.ASYNC_GENERATOR:
-        gen += "async for item in _wireup_target(*args, **kwargs):"
-        with gen.indent():
+        with (
+            gen.block("async with _wireup_aclosing(_wireup_target(*args, **kwargs)) as _wireup_generator:"),
+            gen.block("async for item in _wireup_generator:"),
+        ):
             gen += "yield item"
     elif target_type in GENERATOR_CALLABLE_TYPES:
         gen += "yield from _wireup_target(*args, **kwargs)"

@@ -180,3 +180,20 @@ def test_cache_interpolated_values():
     assert bag.get(templated_string) == "value1"
     assert templated_string.value in bag._ConfigStore__cache  # type: ignore[reportAttributeAccessIssue]
     assert bag._ConfigStore__cache[templated_string.value] == "value1"  # type: ignore[reportAttributeAccessIssue]
+
+
+def test_object_property_is_accessed_once_during_dot_traversal() -> None:
+    class Holder:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        @property
+        def value(self) -> str:
+            self.calls += 1
+            return "result"
+
+    holder = Holder()
+    bag = ConfigStore({"holder": holder})
+
+    assert bag.get("holder.value") == "result"
+    assert holder.calls == 1

@@ -1,12 +1,15 @@
-.PHONY: install lint check-fmt check-ruff check-mypy test profile fix format docs-deploy publish docs-serve docs-preview
+.PHONY: install lint check-fmt check-ruff check-mypy test fix format docs-deploy publish docs-serve
 
 ifdef GITHUB_ACTIONS
 RUFF_ARGS := --output-format github
 endif
 
+DOCS_CODE_LINE_LEN=82
+
 install:
 	pip install uv
 	uv sync --group dev
+	uv run prek install --prepare-hooks
 
 lint: check-fmt check-ruff check-mypy check-docs
 
@@ -22,7 +25,7 @@ check-mypy:
 	uv run mypy test/typing_tests.py --strict
 
 check-docs:
-	uv run ruff format docs --line-length 80 --exclude docs/pages/class --check
+	uv run ruff format docs --line-length $(DOCS_CODE_LINE_LEN) --exclude docs/pages/class --check
 
 test:
 	uv run pytest test/unit
@@ -58,9 +61,6 @@ bench:
 	BENCH_WIREUP_VERSION="$(BENCH_WIREUP_VERSION)" uv run benchmarks/generate_versions.py
 	uv run benchmarks/generate_tables.py $(output)
 
-profile ./profile_tests $(num_runs):
-	uv run python ./profile_tests.py $(num_runs)
-
 format: format-docs
 	uv run ruff format . --extend-exclude '*.md'
 
@@ -68,7 +68,7 @@ fix: format
 	uv run ruff check wireup test benchmarks --fix
 
 format-docs:
-	uv run ruff format docs --line-length 80 --exclude docs/pages/class
+	uv run ruff format docs --line-length $(DOCS_CODE_LINE_LEN) --exclude docs/pages/class
 
 build-docs:
 	uv run --python 3.14 zensical build --strict -f docs/zensical.toml

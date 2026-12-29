@@ -182,6 +182,35 @@ async def test_executes_closes_container_lifespan() -> None:
     assert cleanup_done
 
 
+async def test_does_not_close_container_on_lifespan_close_when_disabled() -> None:
+    cleanup_done = False
+
+    class Thing: ...
+
+    @injectable
+    def make_thing() -> Iterator[Thing]:
+        yield Thing()
+        nonlocal cleanup_done
+        cleanup_done = True
+
+    container = wireup.create_async_container(injectables=[make_thing])
+
+    @inject
+    async def hello(_request: Request, thing: Injected[Thing]) -> PlainTextResponse:
+        assert isinstance(thing, Thing)
+        return PlainTextResponse("Hello World")
+
+    app = Starlette(routes=[Route("/hello", hello, methods=["GET"])])
+    wireup.integration.starlette.setup(container, app, close_on_shutdown=False)
+
+    with TestClient(app) as client:
+        client.get("/hello")
+
+    assert not cleanup_done
+    await container.close()
+    assert cleanup_done
+
+
 def test_injects_background_tasks() -> None:
     task_result: list[str] = []
 

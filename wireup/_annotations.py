@@ -26,6 +26,26 @@ if TYPE_CHECKING:
 _UNSET = object()
 
 
+@overload
+def Inject(*, config: str) -> InjectableType: ...
+
+
+@overload
+def Inject(*, param: str) -> InjectableType: ...
+
+
+@overload
+def Inject(*, expr: str) -> InjectableType: ...
+
+
+@overload
+def Inject(*, qualifier: Qualifier | None) -> InjectableType: ...
+
+
+@overload
+def Inject() -> InjectableType: ...
+
+
 def Inject(  # noqa: N802
     *,
     config: str | None = None,
@@ -51,13 +71,13 @@ def Inject(  # noqa: N802
     :param qualifier: The qualifier to use when injecting a type that has multiple implementations.
     """
     res: InjectableType
-    if config:
+    if config is not None:
         res = ConfigInjectionRequest(config)
-    elif param:
+    elif param is not None:
         msg = f'Parameters have been renamed to Config. Use `Inject(config="{param}")` instead.'
         warnings.warn(msg, FutureWarning, stacklevel=2)
         res = ConfigInjectionRequest(param)
-    elif expr:
+    elif expr is not None:
         res = ConfigInjectionRequest(TemplatedString(expr))
     elif qualifier is not _UNSET:
         res = InjectableQualifier(qualifier)
@@ -104,10 +124,23 @@ class AbstractDeclaration:
     obj: Any
 
 
+def find_declaration(obj: Any) -> AbstractDeclaration | InjectableDeclaration | None:
+    decl = getattr(obj, "__wireup_registration__", None)
+    if decl is not None and decl.obj is obj:
+        return decl  # type: ignore[no-any-return]
+    return None
+
+
+def get_declaration_or_raise(obj: Any) -> AbstractDeclaration | InjectableDeclaration:
+    if decl := find_declaration(obj):
+        return decl
+
+    msg = f"Injectable {obj} is not decorated with @abstract or @injectable."
+    raise WireupError(msg)
+
+
 def _register_wireup_declaration(declaration: AbstractDeclaration | InjectableDeclaration) -> None:
-    existing = getattr(declaration.obj, "__wireup_registration__", None)
-    # Inherited or copied metadata belongs to the original provider.
-    if existing is not None and existing.obj is declaration.obj:
+    if find_declaration(declaration.obj) is not None:
         msg = (
             f"Cannot register {stringify_type(declaration.obj)} more than once. "
             "Stacking @injectable or @abstract decorators is not supported. "

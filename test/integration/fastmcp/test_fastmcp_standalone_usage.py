@@ -1,6 +1,8 @@
 import asyncio
+from collections.abc import Iterator
 
 import httpx
+import pytest
 import wireup
 import wireup.integration.fastapi
 import wireup.integration.fastmcp
@@ -10,7 +12,7 @@ from fastmcp import Client, FastMCP
 from fastmcp.client.transports.http import StreamableHttpTransport
 from starlette.applications import Starlette
 from starlette.routing import Mount
-from wireup import Injected
+from wireup import Injected, injectable
 from wireup.integration.fastapi import inject as inject_fastapi
 from wireup.integration.starlette import inject as inject_starlette
 
@@ -119,3 +121,39 @@ async def test_fastapi_integration_with_fastmcp_mount() -> None:
             result = await asyncio.wait_for(client.call_tool("greet", {}), timeout=5)
 
     assert result.data == "Hello FastMCP"
+
+
+@pytest.mark.parametrize("close_on_shutdown", [True, False])
+async def test_fastmcp_lifespan_respects_close_on_shutdown(*, close_on_shutdown: bool) -> None:
+    cleanup_done = False
+
+    class Thing: ...
+
+    @injectable
+    def make_thing() -> Iterator[Thing]:
+        yield Thing()
+        nonlocal cleanup_done
+        cleanup_done = True
+
+    mcp = FastMCP("MCP Lifecycle Server")
+
+    @mcp.tool
+    @wireup.integration.fastmcp.inject
+    async def touch(thing: Injected[Thing]) -> str:
+        assert isinstance(thing, Thing)
+        return "ok"
+
+    container = wireup.create_async_container(injectables=[make_thing])
+    wireup.integration.fastmcp.setup(container, mcp, close_on_shutdown=close_on_shutdown)
+    mcp_app = mcp.http_app(path="/mcp")
+    transport = _make_transport(mcp_app)
+
+    async with mcp_app.router.lifespan_context(mcp_app):
+        async with Client(transport) as client:
+            result = await asyncio.wait_for(client.call_tool("touch", {}), timeout=5)
+
+    assert result.data == "ok"
+    assert cleanup_done is close_on_shutdown
+    if not close_on_shutdown:
+        await container.close()
+        assert cleanup_done
