@@ -40,6 +40,7 @@ dependencies = ["typing_extensions>=4.7"]
 
 [project.optional-dependencies]
 eval-type = ["eval-type-backport>=0.2.0; python_version < '3.11'"]
+grpc = ["grpcio"]
 
 [project.urls]
 Homepage = "https://github.com/maldoinc/wireup"

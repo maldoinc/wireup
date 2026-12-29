@@ -44,6 +44,13 @@ def async_servicer_context_factory() -> grpc.aio.ServicerContext:
 
 class WireupAsyncServerInterceptor(grpc.aio.ServerInterceptor):
     def __init__(self, container: AsyncContainer) -> None:
+        if not isinstance(container, AsyncContainer):
+            msg = (
+                "WireupAsyncServerInterceptor requires an AsyncContainer "
+                f"(wireup.create_async_container), got {type(container).__name__}. "
+                "Use WireupServerInterceptor with a SyncContainer for synchronous servers."
+            )
+            raise WireupError(msg)
         self.container = container
 
     async def intercept_service(
@@ -64,6 +71,13 @@ class WireupAsyncServerInterceptor(grpc.aio.ServerInterceptor):
 
 class WireupServerInterceptor(grpc.ServerInterceptor):
     def __init__(self, container: SyncContainer) -> None:
+        if not isinstance(container, SyncContainer):
+            msg = (
+                "WireupServerInterceptor requires a SyncContainer "
+                f"(wireup.create_sync_container), got {type(container).__name__}. "
+                "Use WireupAsyncServerInterceptor with an AsyncContainer for asynchronous servers."
+            )
+            raise WireupError(msg)
         self.container = container
 
     def intercept_service(

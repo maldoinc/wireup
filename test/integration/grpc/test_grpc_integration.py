@@ -96,6 +96,16 @@ def _register_greeter_servicer(server: grpc.Server | grpc.aio.Server, servicer: 
             request_deserializer=_decode,
             response_serializer=_encode,
         ),
+        "CollectHello": grpc.stream_unary_rpc_method_handler(
+            servicer.collect_hello,  # type: ignore[attr-defined]
+            request_deserializer=_decode,
+            response_serializer=_encode,
+        ),
+        "ChatHello": grpc.stream_stream_rpc_method_handler(
+            servicer.chat_hello,  # type: ignore[attr-defined]
+            request_deserializer=_decode,
+            response_serializer=_encode,
+        ),
     }
     server.add_generic_rpc_handlers((grpc.method_handlers_generic_handler("test.Greeter", handlers),))
 
@@ -151,6 +161,34 @@ def test_sync_grpc_unary_stream_scoping_and_context() -> None:
             val = reader.metadata.get("x-custom-header", "missing")
             return val if isinstance(val, str) else val.decode("utf-8")
 
+        def collect_hello(
+            self,
+            request_iterator: Iterator[str],
+            _context: grpc.ServicerContext,
+            greeter: Injected[SingletonGreeter],
+            tracker: Injected[LifecycleTracker],
+            _scoped: Injected[SyncScopedResource],
+        ) -> str:
+            recorded_events.append(tracker.events)
+            names = []
+            for name in request_iterator:
+                tracker.events.append(f"recv-{name}")
+                names.append(name)
+            return ", ".join(greeter.greet(name) for name in names)
+
+        def chat_hello(
+            self,
+            request_iterator: Iterator[str],
+            _context: grpc.ServicerContext,
+            greeter: Injected[SingletonGreeter],
+            tracker: Injected[LifecycleTracker],
+            _scoped: Injected[SyncScopedResource],
+        ) -> Iterator[str]:
+            recorded_events.append(tracker.events)
+            for name in request_iterator:
+                tracker.events.append(f"chat-{name}")
+                yield greeter.greet(name)
+
     container = wireup.create_sync_container(
         injectables=[
             SingletonGreeter,
@@ -199,6 +237,24 @@ def test_sync_grpc_unary_stream_scoping_and_context() -> None:
                 response_deserializer=bytes.decode,
             )
             assert meta_stub("", metadata=(("x-custom-header", "secret-token"),)) == "secret-token"
+
+            # 4) Client-streaming (stream_unary): scope covers consuming the request iterator
+            collect_stub = channel.stream_unary(
+                "/test.Greeter/CollectHello",
+                request_serializer=str.encode,
+                response_deserializer=bytes.decode,
+            )
+            assert collect_stub(iter(["Alice", "Bob"])) == "Hello, Alice!, Hello, Bob!"
+            assert recorded_events[-1] == ["enter", "recv-Alice", "recv-Bob", "exit"]
+
+            # 5) Bidirectional streaming (stream_stream): scope stays open for the whole chat
+            chat_stub = channel.stream_stream(
+                "/test.Greeter/ChatHello",
+                request_serializer=str.encode,
+                response_deserializer=bytes.decode,
+            )
+            assert list(chat_stub(iter(["Alice", "Bob"]))) == ["Hello, Alice!", "Hello, Bob!"]
+            assert recorded_events[-1] == ["enter", "chat-Alice", "chat-Bob", "exit"]
     finally:
         server.stop(grace=0)
         container.close()
@@ -249,6 +305,34 @@ async def test_async_grpc_unary_stream_scoping_and_context() -> None:
             val = reader.metadata.get("x-async-header", "missing")
             return val if isinstance(val, str) else val.decode("utf-8")
 
+        async def collect_hello(
+            self,
+            request_iterator: AsyncIterator[str],
+            _context: grpc.aio.ServicerContext,
+            greeter: Injected[SingletonGreeter],
+            tracker: Injected[LifecycleTracker],
+            _scoped: Injected[SyncScopedResource],
+        ) -> str:
+            recorded_events.append(tracker.events)
+            names = []
+            async for name in request_iterator:
+                tracker.events.append(f"recv-{name}")
+                names.append(name)
+            return ", ".join(greeter.greet(name) for name in names)
+
+        async def chat_hello(
+            self,
+            request_iterator: AsyncIterator[str],
+            _context: grpc.aio.ServicerContext,
+            greeter: Injected[SingletonGreeter],
+            tracker: Injected[LifecycleTracker],
+            _scoped: Injected[SyncScopedResource],
+        ) -> AsyncIterator[str]:
+            recorded_events.append(tracker.events)
+            async for name in request_iterator:
+                tracker.events.append(f"chat-{name}")
+                yield greeter.greet(name)
+
     container = wireup.create_async_container(
         injectables=[
             SingletonGreeter,
@@ -294,6 +378,28 @@ async def test_async_grpc_unary_stream_scoping_and_context() -> None:
                 response_deserializer=bytes.decode,
             )
             assert await meta_stub("", metadata=(("x-async-header", "async-token"),)) == "async-token"
+
+            async def names() -> AsyncIterator[str]:
+                yield "Alice"
+                yield "Bob"
+
+            # 4) Client-streaming (stream_unary): scope covers consuming the request iterator
+            collect_stub = channel.stream_unary(
+                "/test.Greeter/CollectHello",
+                request_serializer=str.encode,
+                response_deserializer=bytes.decode,
+            )
+            assert await collect_stub(names()) == "Hello, Alice!, Hello, Bob!"
+            assert recorded_events[-1] == ["enter", "recv-Alice", "recv-Bob", "exit"]
+
+            # 5) Bidirectional streaming (stream_stream): scope stays open for the whole chat
+            chat_stub = channel.stream_stream(
+                "/test.Greeter/ChatHello",
+                request_serializer=str.encode,
+                response_deserializer=bytes.decode,
+            )
+            assert [item async for item in chat_stub(names())] == ["Hello, Alice!", "Hello, Bob!"]
+            assert recorded_events[-1] == ["enter", "chat-Alice", "chat-Bob", "exit"]
     finally:
         await server.stop(grace=0)
         await container.close()
@@ -323,3 +429,15 @@ def test_inject_servicer_fails_fast_on_missing_dependency() -> None:
 def test_get_request_container_outside_rpc_raises_wireup_error() -> None:
     with pytest.raises(WireupError, match="Wireup request container is unavailable"):
         get_request_container()
+
+
+def test_sync_interceptor_rejects_async_container() -> None:
+    container = wireup.create_async_container()
+    with pytest.raises(WireupError, match="WireupServerInterceptor requires a SyncContainer"):
+        WireupServerInterceptor(container)  # type: ignore[arg-type]
+
+
+def test_async_interceptor_rejects_sync_container() -> None:
+    container = wireup.create_sync_container()
+    with pytest.raises(WireupError, match="WireupAsyncServerInterceptor requires an AsyncContainer"):
+        WireupAsyncServerInterceptor(container)  # type: ignore[arg-type]

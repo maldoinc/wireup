@@ -2,6 +2,8 @@
 
 The `wireup.integration.grpc` module provides dependency injection for synchronous (`grpc.Server`) and asynchronous (`grpc.aio.Server`) gRPC applications.
 
+`grpcio` is not a core Wireup dependency. Install it with the optional extra, for example `pip install "wireup[grpc]"`, or install `grpcio` separately.
+
 <div class="grid cards annotate" markdown>
 
 - :material-cog-refresh:{ .lg .middle } __Automatic Dependency Management__
@@ -135,6 +137,12 @@ async def test_override() -> None:
 
 For more examples, see the
 [gRPC integration tests](https://github.com/maldoinc/wireup/blob/master/test/integration/grpc/test_grpc_integration.py).
+
+### Limitations
+
+Match the interceptor to the container type: `WireupServerInterceptor` requires a sync container and `WireupAsyncServerInterceptor` requires an async container; mixing them raises `WireupError` at startup.
+
+`inject_servicer` wraps the bound RPC methods of a single servicer instance. There is no class-based servicer registration (unlike the FastAPI/aiohttp class-based handlers): constructor dependencies are not resolved for you, so instantiate the servicer yourself. If a server hosts multiple servicers, call `inject_servicer` on each instance before adding it to the server; one interceptor and container can be shared by all of them.
 
 ### Lifecycle Management
 
