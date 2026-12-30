@@ -15,9 +15,12 @@ Type-driven dependency injection for Python. Wireup is battle-tested in producti
 <p align="center">
   <a href="#quick-start"><strong>Quick Start</strong></a> &middot;
   <a href="https://maldoinc.github.io/wireup"><strong>Docs</strong></a> &middot;
+  <a href="https://maldoinc.github.io/wireup/latest/comparison/"><strong>Comparison</strong></a> &middot;
   <a href="https://maldoinc.github.io/wireup/latest/benchmarks/"><strong>Benchmarks</strong></a> &middot;
   <a href="https://maldoinc.github.io/wireup/latest/migrate_to_wireup/"><strong>Migrate to Wireup</strong></a>
 </p>
+
+The comparison shows how Wireup and other Python dependency injection libraries construct and share services.
 
 ## Why Wireup?
 
