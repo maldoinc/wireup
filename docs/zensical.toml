@@ -10,6 +10,7 @@ nav = [
     { "📚 Documentation" = [
         { "Introduction" = [
             { "Overview" = "index.md" },
+            { "Comparison" = "comparison.md" },
             { "Getting Started" = "getting_started.md" },
             { "Benchmarks" = "benchmarks.md" },
         ] },
