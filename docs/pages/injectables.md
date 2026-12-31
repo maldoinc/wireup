@@ -224,6 +224,8 @@ See [Factories: Optional Dependencies](factories.md#optional-dependencies) and
 
 ## Existing Instances
 
+### Singleton instances
+
 If you already have an object and want to make it injectable, use `wireup.instance(...)`.
 
 ```python
@@ -251,6 +253,22 @@ container = wireup.create_sync_container(
         wireup.instance(analytics_db, as_type=Database, qualifier="analytics"),
     ]
 )
+```
+
+### Scoped instances
+
+If you are manually entering scopes via `container.enter_scope()` you can register instances
+that will be available within that scope via `wireup.provided_in_scope(T)`.
+
+```python
+# Registration
+container = wireup.create_async_container(
+    injectables=[wireup.provided_in_scope(UserContext), ...],
+)
+
+# Scope entry
+async with container.enter_scope({UserContext: user_context}) as scope:
+    ...
 ```
 
 ## Next Steps

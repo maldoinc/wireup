@@ -1,8 +1,10 @@
+from dataclasses import dataclass
 from typing import Annotated
 
 import pytest
+import wireup
 from wireup import Inject, create_sync_container, injectable, instance
-from wireup.errors import AsTypeMismatchError, DuplicateServiceRegistrationError
+from wireup.errors import AsTypeMismatchError, DuplicateServiceRegistrationError, WireupError
 
 
 def test_instance_registration():
@@ -77,3 +79,73 @@ def test_instance_registration_type_mismatch_fails():
 
     with pytest.raises(AsTypeMismatchError):
         create_sync_container(injectables=[instance(A(), as_type=B)])
+
+
+class Context: ...
+
+
+@injectable(lifetime="scoped")
+@dataclass
+class DependsOnContext:
+    ctx: Context
+
+
+def test_provided_in_scope_uses_provided_value():
+    container = create_sync_container(injectables=[wireup.provided_in_scope(Context), DependsOnContext])
+    provided_ctx = Context()
+
+    with container.enter_scope({Context: provided_ctx}) as scope:
+        assert isinstance(scope.get(DependsOnContext).ctx, Context)
+        assert scope.get(DependsOnContext).ctx is provided_ctx
+
+
+def test_provided_in_scope_uses_provided_value_qualified():
+    @injectable(lifetime="scoped")
+    @dataclass
+    class DependsOnFooQualifiedContext:
+        ctx: Annotated[Context, Inject(qualifier="foo")]
+
+    container = create_sync_container(
+        injectables=[
+            wireup.provided_in_scope(Context, qualifier="foo"),
+            DependsOnFooQualifiedContext,
+        ]
+    )
+    provided_ctx = Context()
+
+    with container.enter_scope({wireup.qualified(Context, qualifier="foo"): provided_ctx}) as scope:
+        assert isinstance(scope.get(DependsOnFooQualifiedContext).ctx, Context)
+        assert scope.get(DependsOnFooQualifiedContext).ctx is provided_ctx
+
+
+def test_registered_wrong_qualifier_errors():
+    with pytest.raises(WireupError, match=f"has an unknown dependency on {Context}"):
+        create_sync_container(
+            injectables=[
+                wireup.provided_in_scope(Context, qualifier="foo"),
+                DependsOnContext,
+            ]
+        )
+
+
+def test_provided_in_scope_errors_when_not_provided_in_scope():
+    container = create_sync_container(injectables=[wireup.provided_in_scope(Context), DependsOnContext])
+    with (
+        pytest.raises(WireupError, match="was not provided when entering the current scope"),
+        container.enter_scope() as scope,
+    ):
+        scope.get(DependsOnContext)
+
+
+def test_provided_in_scope_errors_when_not_provided_in_scope_uses_custom_error_message():
+    container = create_sync_container(
+        injectables=[
+            wireup.provided_in_scope(Context, error_message="You forgot to provide this"),
+            DependsOnContext,
+        ]
+    )
+    with (
+        pytest.raises(WireupError, match="You forgot to provide this"),
+        container.enter_scope() as scope,
+    ):
+        scope.get(DependsOnContext)

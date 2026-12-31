@@ -5,8 +5,7 @@ from typing import Protocol
 from aiohttp import web
 
 import wireup
-from wireup._annotations import InjectableDeclaration, injectable
-from wireup.errors import WireupError
+from wireup._annotations import InjectableDeclaration
 from wireup.ioc.container.async_container import ScopedAsyncContainer
 
 _request_container: ContextVar[ScopedAsyncContainer] = ContextVar("_wireup_container")
@@ -21,14 +20,10 @@ def route(fn: Callable[..., Awaitable[web.StreamResponse]]) -> Callable[[web.Req
     return fn  # type: ignore[reportReturnType]
 
 
-@injectable(lifetime="scoped")
-def aiohttp_request_factory() -> web.Request:
-    """Provide the current aiohttp request as a dependency.
-
-    Note that this requires the Wireup-aiohttp integration to be set up.
-    """
-    msg = "aiohttp.web.Request in wireup is only available during a request."
-    raise WireupError(msg)
+aiohttp_request_factory = wireup.provided_in_scope(
+    web.Request,
+    error_message="aiohttp.web.Request in wireup is only available during a request.",
+)
 
 
 def _inject_routes(container: wireup.AsyncContainer, app: web.Application, *, middleware_mode: bool) -> None:
