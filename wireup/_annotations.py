@@ -70,6 +70,17 @@ def Inject(  # noqa: N802
         Variables in the format `${variable}` will be replaced with the value of the configuration key `variable`.
     :param qualifier: The qualifier to use when injecting a type that has multiple implementations.
     """
+    provided = [name for name, value in (("config", config), ("param", param), ("expr", expr)) if value is not None]
+    if qualifier is not _UNSET:
+        provided.append("qualifier")
+
+    if len(provided) > 1:
+        msg = (
+            f"Inject() arguments are mutually exclusive, but got: {', '.join(provided)}. "
+            "Pass only one of 'config', 'param', 'expr', or 'qualifier'."
+        )
+        raise WireupError(msg)
+
     res: InjectableType
     if config is not None:
         res = ConfigInjectionRequest(config)
