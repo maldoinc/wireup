@@ -3,7 +3,7 @@ from collections.abc import Mapping
 from re import Match
 from typing import Any
 
-from wireup.errors import UnknownParameterError
+from wireup.errors import UnknownParameterError, WireupError
 from wireup.ioc.types import ConfigurationReference, TemplatedString
 
 
@@ -60,12 +60,25 @@ class ConfigStore:
         except AttributeError as e:
             raise UnknownParameterError(name, parent_path=".".join(matched_parts[:index])) from e
 
-    def __interpolate(self, val: str) -> str:
+    def __interpolate(self, val: str, seen: tuple[str, ...] = ()) -> str:
         if val in self.__cache:
             return self.__cache[val]
 
         def replace_param(match: Match[str]) -> str:
-            return str(self.__get_value_from_name(match.group(1)))
+            name = match.group(1)
+            if name in seen:
+                chain = " -> ".join((*seen, name))
+                msg = f"Circular config reference detected: {chain}."
+                raise WireupError(msg)
+
+            value = self.__get_value_from_name(name)
+            # A referenced value may itself contain placeholders (e.g. a base URL
+            # built from a host key); resolve those too instead of leaving the
+            # inner ${...} in the result.
+            if isinstance(value, str) and "${" in value:
+                return self.__interpolate(value, (*seen, name))
+
+            return str(value)
 
         # Accept anything here as we don't impose any rules on dict keys
         res = re.sub(r"\${(.*?)}", replace_param, val, flags=re.DOTALL)
